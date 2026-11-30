@@ -109,6 +109,7 @@ def placement_figure(
 ) -> None:
     """Draw one value by placement, one point per run file."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for count, (color, marker, label) in STYLE.items():
         xs, ys = [], []
@@ -143,6 +144,7 @@ def placement_figure(
 def operator_figure(rows: list[dict], path: Path) -> None:
     """Draw the time of the main operator types, NPU and CPU."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     ranked = sorted(rows, key=lambda r: r["total"], reverse=True)
     main = [r for r in ranked if r["total"] > 0][:TOP_OPERATORS]
     other = sum(r["total"] for r in ranked) - sum(r["total"] for r in main)

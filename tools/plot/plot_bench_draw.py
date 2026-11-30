@@ -109,6 +109,7 @@ def draw(
 ) -> None:
     """Draw one figure: a line per method against xs."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for label in METHODS:
         ys = values(doc, label, spec.key)

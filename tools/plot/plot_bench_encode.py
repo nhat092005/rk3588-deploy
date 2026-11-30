@@ -99,6 +99,7 @@ def dot_figure(
 ) -> None:
     """Draw one point per run for every method, on a log axis."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for index, item in enumerate(items):
         color, marker = STYLE[item["case"]]
@@ -140,6 +141,7 @@ def dot_figure(
 def quality_figure(items: list[dict], x265: dict, path: Path) -> None:
     """Draw luma PSNR against the bitrate reached."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     psnr = {q["label"]: q["psnr"] for q in x265["quality"]}
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for item in items:
@@ -169,6 +171,7 @@ def quality_figure(items: list[dict], x265: dict, path: Path) -> None:
 def tradeoff_figure(items: list[dict], x265: dict, path: Path) -> None:
     """Draw luma PSNR against throughput (log), one point per method."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     psnr = {q["label"]: q["psnr"] for q in x265["quality"]}
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for item in items:
