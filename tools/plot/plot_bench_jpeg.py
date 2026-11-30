@@ -89,6 +89,7 @@ def sweep_figure(
 ) -> None:
     """Draw one value of the quality sweep for both methods."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for method in ("mpp", "turbo"):
         color, marker = STYLE[method]
@@ -112,6 +113,7 @@ def sweep_figure(
 def rate_figure(sweep: dict, check: dict, path: Path) -> None:
     """Draw luma PSNR against the bits per pixel of the file."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     pixels = sweep["width"] * sweep["height"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     for method in ("mpp", "turbo"):
@@ -139,6 +141,7 @@ def place_figure(
 ) -> None:
     """Draw the quality 90 latency by where the thread runs."""
     plt.rcParams["font.family"] = "serif"
+    plt.rcParams["font.serif"] = ["STIXGeneral"]
     fig, ax = plt.subplots(figsize=FIGURE_SIZE)
     groups = [("Big core", [big]), ("Little core", [little]), ("Free", free)]
     for method in ("mpp", "turbo"):
