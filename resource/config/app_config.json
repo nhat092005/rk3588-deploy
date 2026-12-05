@@ -1,5 +1,5 @@
 {
-  "model": "resource/rknn/ppe6-960-rk3588.rknn",
+  "model": "resource/rknn/anc1-640-rk3588.rknn",
   "classes": [
     {"name": "Helmet"},
     {"name": "NoHelmet", "role": "no_helmet"},
