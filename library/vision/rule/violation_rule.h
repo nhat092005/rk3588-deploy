@@ -55,6 +55,8 @@ struct ViolationEvent {
     float top{0.0F};
     float right{0.0F};
     float bottom{0.0F};
+    /** true when this is the same violation sent again (ViolationRule::resend), not a new one. */
+    bool resent{false};
 };
 
 /**
@@ -75,7 +77,8 @@ void selectClass(const std::vector<Detection>& all, int classId,
  * contain the centre, the one that holds the largest share of the box wins, then the smaller
  * Person box, then the first. A violation lasts while the person has an attached box at least
  * every gapSeconds. After it is reported it is not reported again until it has ended, that is
- * until no box was attached for more than gapSeconds. Persons come from a tracker that sees only
+ * until no box was attached for more than gapSeconds, unless resend() asks for it again because
+ * its event was lost downstream. Persons come from a tracker that sees only
  * the Person class (selectClass), so a track identifier is one person. All storage is allocated
  * by create(): update() allocates nothing.
  */
@@ -112,6 +115,24 @@ public:
     /** @brief Whether the Person track has a violation that was reported and has not ended. */
     bool isViolating(int trackId) const noexcept;
 
+    /**
+     * @brief Asks for the report of a violation again, because its event was lost on its way to
+     *        storage (no free slot, a full queue). The next update() in which the person has an
+     *        attached box reports it again, marked ViolationEvent::resent, with the same start and
+     *        the box of that frame. A violation that ends before that is lost, counted in
+     *        unsentCount().
+     * @param trackId The track of the lost event.
+     * @return false when the track has no reported violation that is still open (counted in
+     *         unsentCount()).
+     */
+    bool resend(int trackId) noexcept;
+
+    /** @brief Events asked for again that could not be sent: the violation had ended, or ended
+     *         before the person had a box again. */
+    std::size_t unsentCount() const noexcept {
+        return unsent;
+    }
+
     /** @brief Violations being followed now: started, not ended, reported or not. */
     std::size_t openCount() const noexcept {
         return episodes.size();
@@ -137,6 +158,8 @@ private:
         double startSeconds{0.0};
         double lastSeconds{0.0};
         bool reported{false};
+        // Asked by resend(): report again at the next frame with a box.
+        bool resendAsked{false};
     };
 
     ViolationRule(const ViolationConfig& config, const Logger& logger);
@@ -153,6 +176,7 @@ private:
     std::vector<Episode> episodes;
     std::vector<ViolationEvent> events;
     std::size_t overflow{0};
+    std::size_t unsent{0};
 };
 
 #endif // VIOLATION_RULE_H
