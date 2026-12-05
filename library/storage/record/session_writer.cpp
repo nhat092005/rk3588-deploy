@@ -200,21 +200,29 @@ bool SessionWriter::flush() {
     return true;
 }
 
-// Flushes and closes the file, which is kept in any case.
-void SessionWriter::close() {
+// Flushes and closes the file, which is kept in any case. false when the end of the file, its
+// fsync or its close failed: the file may then be cut short.
+bool SessionWriter::close() {
     if (!file.valid()) {
-        return;
+        return true;
     }
+    bool complete{true};
     if (!video->finish()) {
         log.error("finishing ", filePath);
+        complete = false;
     }
-    (void)::fsync(file.get());
+    if (::fsync(file.get()) != 0) {
+        log.error("fsync ", filePath, ": ", lastError());
+        complete = false;
+    }
     video.reset();
     const std::error_code closing{file.close()};
     if (closing) {
         log.error("closing ", filePath, ": ", closing.message());
+        complete = false;
     }
     syncDirectory(fs::path{filePath}.parent_path().string(), log);
+    return complete;
 }
 
 // Closes the file with what it has and stops for the rest of the run. Logs the reason once.
@@ -222,7 +230,7 @@ void SessionWriter::stop(const std::string& why) {
     if (isStopped) {
         return;
     }
-    close();
+    (void)close();
     isStopped = true;
     reason = why;
     log.error("session video stopped: ", why, " (", written, " bytes kept in ",
@@ -271,8 +279,12 @@ bool SessionWriter::consume(const QueuedPacket& packet, std::time_t wallNow) {
     return true;
 }
 
+// A file whose end did not reach the disk is not complete: the writer stops, so that publish()
+// leaves the `.part`.
 void SessionWriter::finish() {
-    close();
+    if (!close()) {
+        stop("the end of the file did not reach the disk");
+    }
 }
 
 bool SessionWriter::publish() {

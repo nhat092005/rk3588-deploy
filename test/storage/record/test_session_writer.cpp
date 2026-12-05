@@ -465,6 +465,31 @@ void checkNamed(Check& check, const fs::path& root, const Logger& log) {
                      "named: not published, only the .part, and it holds this run");
     }
     {
+        // The end of the file that the disk refuses (the file size limit makes the last write
+        // fail with EFBIG): the video is not complete, so the .part stays and publish refuses.
+        constexpr rlim_t marksOfOnePacket{2}; // "2k"
+        std::optional<SessionWriter> writer{make("cut")};
+        check.expect(writer && writer->consume(packet(packetB, true, timeFirst), start),
+                     "named: the file opens before its end fails");
+        struct rlimit before{};
+        if (!writer || ::getrlimit(RLIMIT_FSIZE, &before) != 0) {
+            check.expect(false, "named: getrlimit");
+            return;
+        }
+        (void)std::signal(SIGXFSZ, SIG_IGN);
+        struct rlimit tight{};
+        tight.rlim_cur = marksOfOnePacket;
+        tight.rlim_max = before.rlim_max;
+        (void)::setrlimit(RLIMIT_FSIZE, &tight);
+        writer->finish();
+        (void)::setrlimit(RLIMIT_FSIZE, &before);
+        check.expect(writer->stopped(), "named: a refused end stops the writer");
+        check.expect(!writer->publish() && fs::exists(demo / "cut.mp4.part") &&
+                         !fs::exists(demo / "cut.mp4"),
+                     "named: a file whose end the disk refused keeps the .part and is not "
+                     "published");
+    }
+    {
         // A failure stops the writer: the .part stays and publish refuses.
         std::optional<SessionWriter> writer{make("full")};
         check.expect(writer && writer->consume(packet(packetB, true, timeFirst), start),
