@@ -83,14 +83,17 @@ public:
      */
     [[nodiscard]] bool consume(const QueuedPacket& packet, std::time_t wallNow);
 
-    /** @brief Flushes and closes the file at the end of the run. */
+    /** @brief Flushes and closes the file at the end of the run. When the end of the file, its
+     *         fsync or its close fails, the writer is stopped (logged): the file is kept but
+     *         publish() refuses it. */
     void finish();
 
     /**
      * @brief Gives a finished file with a name (SessionConfig::fileName) its final name. Call it
      *        after finish(), when the video is complete.
      * @return true when the file now has its final name. false when nothing was written, the
-     *         writer is not named or was stopped by a failure (the `.part` stays), or the rename
+     *         writer is not named or was stopped by a failure, also one at finish() (the `.part`
+     *         stays), or the rename
      *         failed, which is logged.
      */
     [[nodiscard]] bool publish();
@@ -133,7 +136,7 @@ private:
     bool hasRoom() const;
     bool flush();
     void stop(const std::string& why);
-    void close();
+    bool close();
 
     bool openNamed();
 

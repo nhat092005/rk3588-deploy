@@ -7,9 +7,8 @@
 #include <system_error>
 #include <utility>
 
-#include <sys/statvfs.h>
-
 #include "store_names.h"
+#include "volume.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -201,16 +200,23 @@ void ViolationRetention::removeOldest() {
     fs::remove(fs::path{oldest.directory}.parent_path(), ignored);
 }
 
-bool ViolationRetention::volumeHasRoom() const {
+// The free-space floor: removes the oldest while the volume has less free than the floor. When the
+// free space cannot be read nothing is removed for it: an unreadable volume says nothing about its
+// space, and removing on that would empty the folder. There is no room then.
+bool ViolationRetention::trimToFloor() {
     if (minFreeBytes == 0) {
         return true;
     }
-    struct statvfs info {};
-    if (::statvfs(root.c_str(), &info) != 0) {
+    std::optional<std::uint64_t> free{volumeFreeBytes(root)};
+    while (free && *free < minFreeBytes && !entries.empty()) {
+        removeOldest();
+        free = volumeFreeBytes(root);
+    }
+    if (!free) {
+        log.error("retention: cannot read the free space of ", root, ", nothing removed for it");
         return false;
     }
-    const std::uint64_t free{static_cast<std::uint64_t>(info.f_bavail) * info.f_frsize};
-    return free >= minFreeBytes;
+    return *free >= minFreeBytes;
 }
 
 bool ViolationRetention::enforce(std::time_t now) {
@@ -221,8 +227,5 @@ bool ViolationRetention::enforce(std::time_t now) {
     while (!entries.empty() && total > maxBytes) {
         removeOldest();
     }
-    while (!entries.empty() && !volumeHasRoom()) {
-        removeOldest();
-    }
-    return volumeHasRoom();
+    return trimToFloor();
 }
