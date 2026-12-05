@@ -84,7 +84,8 @@ public:
      *        room to write.
      * @param now The time to measure the age against.
      * @return true when the volume has at least minFreeBytes free after the removal. false when
-     *         it does not even after every violation was removed: the caller should not write.
+     *         it does not even after every violation was removed, or when its free space cannot
+     *         be read (then nothing is removed for the floor): the caller should not write.
      */
     [[nodiscard]] bool enforce(std::time_t now);
 
@@ -122,7 +123,7 @@ private:
     void sweepTemporaries();
     void insert(Entry entry);
     void removeOldest();
-    bool volumeHasRoom() const;
+    bool trimToFloor();
 
     std::string root;
     std::uint64_t maxBytes;
