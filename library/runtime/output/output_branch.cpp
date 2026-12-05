@@ -155,6 +155,7 @@ struct BranchState {
     EvidenceSlot* takeEvidence(const FrameData& data, std::size_t eventCount, BranchTimes& times);
     bool drawFrame(const FrameData& data, EvidenceSlot* evidenceSlot, BranchTimes& times);
     void dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t eventCount);
+    void dropEvidence(const ViolationEvent& event);
     void buildBoxes(const FrameData& data);
     void queueClips();
     bool encodeStreams(double seconds, BranchTimes& times);
@@ -299,13 +300,28 @@ void BranchState::buildBoxes(const FrameData& data) {
     }
 }
 
+// Counts a violation whose evidence is dropped and hands its track back to the NPU thread, whose
+// rule reports it again at a later frame. A full mailbox loses it, counted.
+void BranchState::dropEvidence(const ViolationEvent& event) {
+    ++totals.evidenceDropped;
+    if (!evidence->resend.put(event.trackId)) {
+        ++totals.resendRefused;
+    }
+}
+
 // Takes a free evidence slot for the violations of the frame and copies the unmarked frame into
 // it (when the images are on). Null when the violations are not stored, the frame has none or no
-// slot is free (the violations are then counted as dropped). Fails the copy by returning null as
-// well, after counting.
+// slot is free. Fails the copy by returning null as well. The violations that get no slot, and
+// those beyond `eventCount`, are dropped and handed back for a resend.
 EvidenceSlot* BranchState::takeEvidence(const FrameData& data, std::size_t eventCount,
                                         BranchTimes& times) {
-    if (!evidence || eventCount == 0) {
+    if (!evidence) {
+        return nullptr;
+    }
+    for (std::size_t index{eventCount}; index < data.events.size(); ++index) {
+        dropEvidence(data.events.at(index));
+    }
+    if (eventCount == 0) {
         return nullptr;
     }
     const auto free{std::find_if(evidence->slots.begin(), evidence->slots.end(),
@@ -313,7 +329,9 @@ EvidenceSlot* BranchState::takeEvidence(const FrameData& data, std::size_t event
                                      return !candidate->busy.load(std::memory_order_acquire);
                                  })};
     if (free == evidence->slots.end()) {
-        totals.evidenceDropped += eventCount;
+        for (std::size_t index{0}; index < eventCount; ++index) {
+            dropEvidence(data.events.at(index));
+        }
         return nullptr;
     }
     EvidenceSlot& taken{**free};
@@ -325,7 +343,9 @@ EvidenceSlot* BranchState::takeEvidence(const FrameData& data, std::size_t event
     taken.eventCount = eventCount;
     taken.wallTime = std::time(nullptr);
     if (taken.original && evidenceCopy && !evidenceCopy->run(slot.image, taken.original->image)) {
-        totals.evidenceDropped += eventCount;
+        for (std::size_t index{0}; index < eventCount; ++index) {
+            dropEvidence(data.events.at(index));
+        }
         return nullptr;
     }
     taken.busy.store(true, std::memory_order_release);
@@ -351,7 +371,7 @@ bool BranchState::drawFrame(const FrameData& data, EvidenceSlot* evidenceSlot, B
 }
 
 // Hands the images of an evidence slot to the evidence thread and starts the clips of its
-// violations. A full queue loses the evidence and is counted.
+// violations. A full queue drops the evidence, handed back for a resend.
 void BranchState::dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t eventCount) {
     const auto position{std::find_if(evidence->slots.begin(), evidence->slots.end(),
                                      [&evidenceSlot](const std::unique_ptr<EvidenceSlot>& item) {
@@ -361,8 +381,11 @@ void BranchState::dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t event
     job.kind = EvidenceKind::Images;
     job.slot = static_cast<std::size_t>(position - evidence->slots.begin());
     if (!evidence->queue.put(job)) {
+        // Before the slot goes back: the slot holds the events.
+        for (std::size_t event{0}; event < eventCount; ++event) {
+            dropEvidence(evidenceSlot.events.at(event));
+        }
         evidenceSlot.busy.store(false, std::memory_order_release);
-        totals.evidenceDropped += eventCount;
         return;
     }
     ClipRecorder* clips{recorder()};

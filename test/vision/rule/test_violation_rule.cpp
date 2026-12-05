@@ -257,6 +257,48 @@ void checkGap(Check& check, const Logger& log) {
                  "one report per violation, re-armed after it ended");
 }
 
+// A report whose event was lost downstream is sent again: at the next frame with a box, with the
+// same start, marked as resent, and only once. Without a box it waits; an end loses it, counted.
+void checkResend(Check& check, const Logger& log) {
+    constexpr double later{10.0};
+    const std::vector<TrackedObject> persons{person(firstPerson)};
+    const std::vector<Detection> boxes{boxAt(noHelmetClass, headX, headY)};
+    const std::vector<Detection> none;
+    ViolationRule rule{makeRule(log)};
+    const std::vector<ViolationEvent> first{runFrames(rule, persons, boxes, holdFrames)};
+    check.expect(first.size() == 1 && !first.front().resent, "resend: the first report is new");
+    check.expect(!rule.resend(secondPerson) && rule.unsentCount() == 1,
+                 "resend: a track without a reported violation is refused and counted");
+    check.expect(rule.resend(firstPerson), "resend: a reported violation is accepted");
+    check.expect(rule.isViolating(firstPerson), "resend: still violating while it waits");
+    const double waitTime{holdTime + step};
+    check.expect(rule.update(waitTime, persons, none).empty(), "resend: waits for a box");
+    const double sendTime{waitTime + step};
+    const std::vector<ViolationEvent> again{rule.update(sendTime, persons, boxes)};
+    check.expect(again.size() == 1 && again.front().resent &&
+                     again.front().trackId == firstPerson && again.front().startSeconds == 0.0 &&
+                     again.front().nowSeconds == sendTime,
+                 "resend: sent again at the next box, same start, this frame");
+    check.expect(rule.update(sendTime + step, persons, boxes).empty(), "resend: only once");
+
+    // Asked again, then the violation ends before a box comes: the event is lost and counted.
+    check.expect(rule.resend(firstPerson), "resend: a second request");
+    (void)rule.update(later, persons, none);
+    check.expect(rule.openCount() == 0 && rule.unsentCount() == 2,
+                 "resend: an ended violation loses its resend, counted");
+    std::vector<ViolationEvent> fresh;
+    for (const double seconds : frameTimes(later + step, holdFrames + 1)) {
+        const std::vector<ViolationEvent>& events{rule.update(seconds, persons, boxes)};
+        fresh.insert(fresh.end(), events.begin(), events.end());
+    }
+    check.expect(fresh.size() == 1 && !fresh.front().resent,
+                 "resend: the next violation is new, reported after a hold");
+    // A reset (the end of a run) with a resend that is waiting loses it, counted.
+    check.expect(rule.resend(firstPerson), "resend: asked before the reset");
+    rule.reset();
+    check.expect(rule.unsentCount() == 3, "resend: a reset loses the waiting resend, counted");
+}
+
 void checkPersons(Check& check, const Logger& log) {
     constexpr float farLeft{600.0F};
     constexpr float farRight{800.0F};
@@ -323,6 +365,7 @@ int main() {
     checkTiming(check, log);
     checkViolating(check, log);
     checkGap(check, log);
+    checkResend(check, log);
     checkPersons(check, log);
     checkCapacity(check, log);
     checkConfig(check, log);

@@ -90,8 +90,10 @@ struct Counters {
     std::atomic<std::int64_t> droppedCamera{0};
     std::atomic<std::int64_t> skippedInference{0};
     std::atomic<std::int64_t> droppedOutput{0};
+    // New violations; a violation reported again after its evidence was dropped is in
+    // resentViolations.
     std::atomic<std::int64_t> violations{0};
-    std::atomic<std::int64_t> lostViolations{0};
+    std::atomic<std::int64_t> resentViolations{0};
 };
 
 // The pieces made by create(), moved into the state.
@@ -558,12 +560,47 @@ struct NpuStats {
     std::size_t persons{0};
 };
 
+// A violation reported again goes to the debug log: under a lasting overload it comes back at
+// every frame until its evidence is taken.
 void logEvents(const PipelineState& state, const std::vector<ViolationEvent>& events) {
     for (const ViolationEvent& event : events) {
+        if (event.resent) {
+            state.log.debug("violation track ", event.trackId, " again, its evidence was dropped");
+            continue;
+        }
         state.log.warn("violation track ", event.trackId, " noHelmet ", event.noHelmet, " noVest ",
                        event.noVest, " from ", Fixed{event.startSeconds, timePrecision}, " s to ",
                        Fixed{event.nowSeconds, timePrecision}, " s");
     }
+}
+
+// Counts the violations of a frame: new ones and those reported again.
+void countEvents(PipelineState& state, const std::vector<ViolationEvent>& events) {
+    for (const ViolationEvent& event : events) {
+        (event.resent ? state.counters.resentViolations : state.counters.violations).fetch_add(1);
+    }
+}
+
+// The violations whose evidence the writer thread dropped: the rule reports them again at a
+// later frame. Nothing when the violations are not stored.
+void takeResends(PipelineState& state) {
+    EvidenceHub* hub{state.output.hub()};
+    if (hub == nullptr) {
+        return;
+    }
+    int trackId{0};
+    while (hub->resend.takeFor(trackId, std::chrono::milliseconds{0}) == TakeResult::Item) {
+        (void)state.rule.resend(trackId);
+    }
+}
+
+// Violations whose evidence was dropped and never sent again: the violation or the run ended
+// first, or the resend mailbox was full. Call once the NPU and writer threads have ended: it
+// forgets the violations of the rule.
+std::size_t lostViolations(PipelineState& state) {
+    takeResends(state);
+    state.rule.reset();
+    return state.rule.unsentCount() + state.output.counts().resendRefused;
 }
 
 // A FrameData that the writer thread is not using, or null.
@@ -602,10 +639,11 @@ bool analyseFrame(PipelineState& state, const InferJob& job, NpuStats& stats) {
     const std::vector<Detection>& detections{state.postprocessor.detections()};
     selectClass(detections, state.options.classes.person, state.persons);
     const std::vector<TrackedObject>& tracked{state.tracker.update(state.persons)};
+    takeResends(state);
     const std::vector<ViolationEvent>& events{
         state.rule.update(job.captureSeconds, tracked, detections)};
     logEvents(state, events);
-    state.counters.violations.fetch_add(static_cast<std::int64_t>(events.size()));
+    countEvents(state, events);
     stats.persons = tracked.size();
     std::size_t index{0};
     FrameData* data{freeFrameData(state, index)};
@@ -619,7 +657,12 @@ bool analyseFrame(PipelineState& state, const InferJob& job, NpuStats& stats) {
         data->busy.store(false, std::memory_order_release);
     }
     state.counters.droppedOutput.fetch_add(1);
-    state.counters.lostViolations.fetch_add(static_cast<std::int64_t>(events.size()));
+    // The writer never sees these violations: when they are stored, the rule reports them again.
+    if (state.output.hub() != nullptr) {
+        for (const ViolationEvent& event : events) {
+            (void)state.rule.resend(event.trackId);
+        }
+    }
     stats.logic.add(millisecondsBetween(begin, Clock::now()));
     return giveBack(state, job.cameraIndex);
 }
@@ -899,11 +942,11 @@ bool Pipeline::run(const StopSignal& stop) {
         const EvidenceCounts& saved{pipe.evidence->counts()};
         pipe.log.info("processed ", pipe.counters.frames.load(), " frames, violations ",
                       pipe.counters.violations.load(), " (saved ", saved.violationsSaved.load(),
-                      ", failed ", saved.violationsFailed.load(), ", lost ",
-                      pipe.counters.lostViolations.load(), "), clips saved ",
-                      saved.clipsSaved.load(), " (failed ", saved.clipsFailed.load(), "), refused ",
-                      saved.violationsRefused.load(), ", old removed ",
-                      saved.violationsRemoved.load(), ", dropped camera ",
+                      ", failed ", saved.violationsFailed.load(), ", sent again ",
+                      pipe.counters.resentViolations.load(), ", lost ", lostViolations(pipe),
+                      "), clips saved ", saved.clipsSaved.load(), " (failed ",
+                      saved.clipsFailed.load(), "), refused ", saved.violationsRefused.load(),
+                      ", old removed ", saved.violationsRemoved.load(), ", dropped camera ",
                       pipe.counters.droppedCamera.load(), ", bad ", pipe.counters.badFrames.load());
     } else {
         pipe.log.info("processed ", pipe.counters.frames.load(), " frames, violations ",
