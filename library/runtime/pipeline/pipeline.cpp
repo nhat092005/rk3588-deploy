@@ -708,9 +708,11 @@ bool writeFrame(PipelineState& state, const OutputJob& job, WriterStats& stats) 
     stats.copyLast = millisecondsBetween(begin, Clock::now());
     stats.copy.add(stats.copyLast);
     BranchTimes times;
-    const bool encoded{
-        state.output.encode(state.frames.at(job.dataSlot), job.captureSeconds, times)};
-    state.frames.at(job.dataSlot).busy.store(false, std::memory_order_release);
+    FrameData& data{state.frames.at(job.dataSlot)};
+    const bool encoded{state.output.encode(data, job.captureSeconds, times)};
+    // Read before the slot goes back: the NPU thread may then fill it again.
+    const std::size_t eventCount{data.events.size()};
+    data.busy.store(false, std::memory_order_release);
     stats.draw.add(times.draw);
     stats.scale.add(times.scale);
     stats.encode.add(times.encode);
@@ -721,8 +723,7 @@ bool writeFrame(PipelineState& state, const OutputJob& job, WriterStats& stats) 
                        Fixed{times.evidence, timePrecision}, ", draw ",
                        Fixed{times.draw, timePrecision}, ", scale ",
                        Fixed{times.scale, timePrecision}, ", encode ",
-                       Fixed{times.encode, timePrecision}, ", events ",
-                       state.frames.at(job.dataSlot).events.size());
+                       Fixed{times.encode, timePrecision}, ", events ", eventCount);
     }
     return encoded;
 }
