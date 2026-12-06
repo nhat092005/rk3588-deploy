@@ -19,12 +19,14 @@
 #include "file_source.h"
 #include "frame_data.h"
 #include "frame_source.h"
+#include "heartbeat.h"
 #include "mailbox.h"
 #include "npu_infer.h"
 #include "output_branch.h"
 #include "postprocess.h"
 #include "record_worker.h"
 #include "session_worker.h"
+#include "service_notify.h"
 #include "stall_guard.h"
 #include "stream_worker.h"
 #include "rga.h"
@@ -53,6 +55,9 @@ constexpr std::size_t inputCount{2};
 constexpr std::size_t pipelineCameraBuffers{6};
 // A writer frame slower than this is logged with where the time went.
 constexpr double slowFrameMs{50.0};
+// Time between two keep-alives to the service manager, well under WatchdogSec (10 s) of
+// sh/env/rk3588-deploy.service.
+constexpr std::chrono::seconds heartbeatPeriod{1};
 // The big cores of the RK3588 (A76), one per thread (measured in
 // probes/pipeline/probe_threads.cpp).
 constexpr int cameraCpu{6};
@@ -95,6 +100,9 @@ struct Counters {
     // resentViolations.
     std::atomic<std::int64_t> violations{0};
     std::atomic<std::int64_t> resentViolations{0};
+    // Frames the NPU and the writer threads finished: the proof of life of the heartbeat.
+    std::atomic<std::int64_t> inferred{0};
+    std::atomic<std::int64_t> written{0};
 };
 
 // The pieces made by create(), moved into the state.
@@ -161,6 +169,11 @@ struct PipelineState {
     Counters counters;
     // Waits for a frame that timed out in a row. Camera thread only.
     StallGuard stall;
+    // The service manager (systemd), when the app runs as a service. Read here, before the
+    // threads start.
+    ServiceNotifier notifier{ServiceNotifier::fromEnvironment(log)};
+    // When the camera thread sends the keep-alive. Camera thread only.
+    Heartbeat heartbeat{heartbeatPeriod};
     std::atomic<bool> failed{false};
     // The camera thread ended the run by itself: the video is over, or the frame count was reached.
     // Not a signal, not a failure.
@@ -451,6 +464,9 @@ Fetch fetchFrame(PipelineState& state, const StopSignal& stop,
         if (waited == WaitStatus::Timeout) {
             // A short stall (a slow disk, a busy decoder) is waited out; a long one fails.
             if (state.stall.timedOut()) {
+                // Waiting on purpose is alive: the watchdog must not end a stall that is waited
+                // out. A long one fails the run below, before the watchdog runs out.
+                (void)state.notifier.send("WATCHDOG=1");
                 state.log.warn("no frame from the source, wait ", state.stall.timeouts(), " of ",
                                defaultStallLimit, " that time out in a row");
                 continue;
@@ -556,6 +572,10 @@ void cameraLoop(PipelineState& state, const StopSignal& stop) {
         ++stats.frames;
         state.counters.frames.fetch_add(1);
         const Clock::time_point now{Clock::now()};
+        if (state.notifier.active() && state.heartbeat.due(now, state.counters.inferred.load(),
+                                                           state.counters.written.load())) {
+            (void)state.notifier.send("WATCHDOG=1");
+        }
         if (window.due(now)) {
             reportCamera(state, stats, window, now);
             window.restart(now);
@@ -713,6 +733,7 @@ void npuLoop(PipelineState& state) {
             failRun(state);
             break;
         }
+        state.counters.inferred.fetch_add(1);
         const Clock::time_point now{Clock::now()};
         if (window.due(now)) {
             reportNpu(state, stats);
@@ -796,6 +817,7 @@ void writerLoop(PipelineState& state) {
             failRun(state);
             break;
         }
+        state.counters.written.fetch_add(1);
         const Clock::time_point now{Clock::now()};
         if (window.due(now)) {
             reportWriter(state, stats);
@@ -924,7 +946,11 @@ bool Pipeline::run(const StopSignal& stop) {
     }
     std::thread writerThread{[&pipe] { writerLoop(pipe); }};
     std::thread npuThread{[&pipe] { npuLoop(pipe); }};
+    // Every thread runs: start-up is over, the watchdog of the service starts from here.
+    (void)pipe.notifier.send("READY=1");
     cameraLoop(pipe, stop);
+    // The run ends: the service manager stops the watchdog while the threads finish their work.
+    (void)pipe.notifier.send("STOPPING=1");
     // In the order of the flow: each thread finishes what it was given before the next one is told
     // to end.
     npuThread.join();
