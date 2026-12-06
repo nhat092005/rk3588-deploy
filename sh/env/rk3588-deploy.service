@@ -1,0 +1,25 @@
+# rk3588_deploy on the camera as a systemd service, restarted when it fails or hangs.
+# Installed by sh/env/install_service.sh, which fills in @USER@ and @DEPLOY_DIR@.
+
+[Unit]
+Description=rk3588_deploy: PPE violations from the camera
+# rkaiq_3A runs the 3A (exposure, white balance) of the ISP that the MIPI camera goes through.
+After=local-fs.target rkaiq_3A.service
+
+[Service]
+# The app sends READY=1 when every thread runs, WATCHDOG=1 while it makes progress and
+# STOPPING=1 when the run ends (library/base/os/service_notify.h).
+Type=notify
+NotifyAccess=main
+User=@USER@
+WorkingDirectory=@DEPLOY_DIR@
+ExecStart=@DEPLOY_DIR@/bin/rk3588_deploy --input-source camera
+# A failure (exit code not 0, a signal other than SIGTERM, the watchdog) restarts the app;
+# systemctl stop does not.
+Restart=on-failure
+RestartSec=2
+# No WATCHDOG=1 for this long: the app hangs, systemd kills it (SIGABRT) and restarts it.
+WatchdogSec=10
+
+[Install]
+WantedBy=multi-user.target
