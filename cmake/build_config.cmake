@@ -17,8 +17,10 @@ set(BUILD_BENCH_INFER ON) # stage 5 NPU inference: CPU cost of one inference
 # ---- test/base ----
 set(BUILD_TEST_CONFIG_JSON ON)
 set(BUILD_TEST_FILE_TEXT ON)
+set(BUILD_TEST_HEARTBEAT ON)
 set(BUILD_TEST_LOGGER ON)
 set(BUILD_TEST_MAILBOX ON)
+set(BUILD_TEST_SERVICE_NOTIFY ON)
 set(BUILD_TEST_STAGE_STATS ON)
 
 # ---- test/hardware ----
