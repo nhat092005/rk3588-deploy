@@ -784,14 +784,15 @@ ParseResult parseOptions(const std::vector<const char*>& args, std::string_view 
         logUsage(program, log);
         return result;
     }
+    // First: the demo turns the violations off, and the checks below only apply to what is on.
+    if (!checkInput(result.options, log)) {
+        return result;
+    }
     const AppOptions& chosen{result.options};
     if (chosen.violation && chosen.violationClip && chosen.clipPreSeconds <= 0.0 &&
         chosen.clipPostSeconds <= 0.0) {
         log.error("the violation clip is on but pre_seconds and post_seconds are both 0: give one "
                   "of them a time, or turn the clip off (--violation-clip false)");
-        return result;
-    }
-    if (!checkInput(result.options, log)) {
         return result;
     }
     result.status = ParseStatus::Run;
