@@ -130,7 +130,10 @@ bool RgaOverlay::draw(const RgaImage& target, const std::vector<OverlayBox>& box
 
 // Orders the boxes (violators last, equal styles together), then sends them in jobs.
 bool RgaOverlay::submit(const RgaImage& target) noexcept {
-    std::stable_sort(placed.begin(), placed.end(), [](const Placed& first, const Placed& second) {
+    // std::sort sorts in place; std::stable_sort takes a buffer from the heap at every call, which
+    // draw() must not do. The order of boxes with the same style does not matter: they draw the
+    // same pixels.
+    std::sort(placed.begin(), placed.end(), [](const Placed& first, const Placed& second) {
         if (first.violator != second.violator) {
             return !first.violator;
         }

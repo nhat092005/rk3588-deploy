@@ -109,7 +109,8 @@ struct OverlayBox {
  *
  * The coordinates are rounded outwards to even numbers (NV12 chroma is half size), clipped to the
  * image, and a box under 4 pixels on a side is skipped. All storage is allocated by create():
- * draw() allocates nothing.
+ * draw() itself allocates nothing. librga allocates inside its job calls: a draw of 30 boxes in
+ * three jobs made three operator new calls on the board (2026-12-06).
  *
  * The RGA2 maps only memory below 4 GB, so the target must come from `lowHeap`: a buffer of the
  * `system` heap often has pages above it and is then refused. check() tells at start-up.
