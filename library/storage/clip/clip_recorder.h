@@ -116,6 +116,10 @@ public:
     /** @brief Packets that were larger than the ring and were not kept. Zero in normal use. */
     std::size_t oversizedCount() const noexcept;
 
+    /** @brief Clips that ended before their post time because their buffer was full (the stream
+     *         ran far above the configured rate). Zero in normal use. */
+    std::size_t cutCount() const noexcept;
+
 private:
     explicit ClipRecorder(std::unique_ptr<ClipState> initial) noexcept;
 

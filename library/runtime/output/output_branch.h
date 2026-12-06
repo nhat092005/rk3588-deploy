@@ -49,6 +49,8 @@ struct BranchCounts {
     std::size_t resendRefused{0};
     /** Violations whose clip was skipped (no buffer, no key frame) or lost in the queue. */
     std::size_t clipsSkipped{0};
+    /** Clips that ended before their post time because their buffer was full. */
+    std::size_t clipsCut{0};
     /** Boxes that did not fit the overlay or the labels. */
     std::size_t boxesDropped{0};
     /** Frames since creation. */

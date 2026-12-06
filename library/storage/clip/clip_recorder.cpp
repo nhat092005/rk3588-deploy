@@ -101,6 +101,7 @@ struct ClipState {
     double lastSeconds{0.0};
     std::size_t skipped{0};
     std::size_t oversized{0};
+    std::size_t cut{0};
 };
 
 void ClipState::evictFor(std::size_t size) {
@@ -180,6 +181,11 @@ void ClipRecorder::addPacket(const std::uint8_t* data, std::size_t size, bool ke
     for (std::size_t position{clips.recording.size()}; position-- > 0;) {
         ClipSlot& slot{clips.slots.at(clips.recording.at(position))};
         const bool kept{ClipState::append(slot, data, size, keyFrame, seconds)};
+        if (!kept) {
+            ++clips.cut;
+            clips.log.warn("the clip of event ", slot.eventId, " is full ",
+                           seconds - slot.eventSeconds, " s after the event, it ends there");
+        }
         if (!kept || seconds - slot.eventSeconds >= clips.config.postSeconds) {
             clips.finishAt(position);
         }
@@ -259,4 +265,8 @@ std::size_t ClipRecorder::skippedCount() const noexcept {
 
 std::size_t ClipRecorder::oversizedCount() const noexcept {
     return state->oversized;
+}
+
+std::size_t ClipRecorder::cutCount() const noexcept {
+    return state->cut;
 }
