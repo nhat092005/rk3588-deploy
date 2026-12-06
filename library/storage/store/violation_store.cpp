@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cerrno>
+#include <cmath>
 #include <cstdio>
+#include <optional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -17,6 +19,10 @@ namespace {
 constexpr int maxNameAttempts{100};
 constexpr std::size_t timeBufferBytes{64};
 constexpr std::size_t jsonBufferBytes{1024};
+// The longest finite double in "%.*f" with up to 3 decimals: 309 digits, a sign, the point.
+constexpr std::size_t numberBufferBytes{320};
+constexpr int secondsDecimals{3};
+constexpr int pixelDecimals{1};
 constexpr unsigned readBits{0444U};
 constexpr unsigned executeShift{2U};
 constexpr const char* originalName{"original.jpg"};
@@ -158,8 +164,22 @@ bool packetsAddUp(const StoredClip& clip) noexcept {
     return total == clip.size;
 }
 
-// The content of event.json.
-std::string eventJson(const ViolationRecord& record) {
+// A JSON number with `decimals` digits after the point (at most 3), or null for NaN and infinity,
+// which JSON does not have.
+std::string jsonNumber(double value, int decimals) {
+    if (!std::isfinite(value)) {
+        return "null";
+    }
+    std::array<char, numberBufferBytes> text{};
+    const int length{std::snprintf(text.data(), text.size(), "%.*f", decimals, value)};
+    if (length <= 0 || static_cast<std::size_t>(length) >= text.size()) {
+        return "null";
+    }
+    return std::string{text.data(), static_cast<std::size_t>(length)};
+}
+
+// The content of event.json, or empty when it does not fit its buffer (only with absurd numbers).
+std::optional<std::string> eventJson(const ViolationRecord& record) {
     const ViolationEvent& event{record.event};
     std::array<char, jsonBufferBytes> text{};
     const std::string wall{formatTime(record.wallTime, "%Y-%m-%dT%H:%M:%S%z")};
@@ -174,18 +194,23 @@ std::string eventJson(const ViolationRecord& record) {
         "  \"no_helmet\": %s,\n"
         "  \"no_vest\": %s,\n"
         "  \"time\": \"%s\",\n"
-        "  \"start_seconds\": %.3f,\n"
-        "  \"reported_seconds\": %.3f,\n"
+        "  \"start_seconds\": %s,\n"
+        "  \"reported_seconds\": %s,\n"
         "  \"image\": {\"width\": %d, \"height\": %d},\n"
-        "  \"person_box\": {\"left\": %.1f, \"top\": %.1f, \"right\": %.1f, \"bottom\": %.1f},\n"
+        "  \"person_box\": {\"left\": %s, \"top\": %s, \"right\": %s, \"bottom\": %s},\n"
         "  \"files\": {\"original\": %s, \"marked\": %s}\n"
         "}\n",
         event.trackId, event.noHelmet ? "true" : "false", event.noVest ? "true" : "false",
-        wall.c_str(), event.startSeconds, event.nowSeconds, record.imageWidth, record.imageHeight,
-        static_cast<double>(event.left), static_cast<double>(event.top),
-        static_cast<double>(event.right), static_cast<double>(event.bottom), original.c_str(),
-        marked.c_str())};
-    return std::string{text.data(), length > 0 ? static_cast<std::size_t>(length) : 0};
+        wall.c_str(), jsonNumber(event.startSeconds, secondsDecimals).c_str(),
+        jsonNumber(event.nowSeconds, secondsDecimals).c_str(), record.imageWidth,
+        record.imageHeight, jsonNumber(event.left, pixelDecimals).c_str(),
+        jsonNumber(event.top, pixelDecimals).c_str(),
+        jsonNumber(event.right, pixelDecimals).c_str(),
+        jsonNumber(event.bottom, pixelDecimals).c_str(), original.c_str(), marked.c_str())};
+    if (length <= 0 || static_cast<std::size_t>(length) >= text.size()) {
+        return std::nullopt;
+    }
+    return std::string{text.data(), static_cast<std::size_t>(length)};
 }
 
 // Removes the files of a temporary directory and the directory. Used after a failure.
@@ -230,6 +255,13 @@ std::optional<std::string> ViolationStore::save(const ViolationRecord& record) c
                   " bytes, image ", record.imageWidth, "x", record.imageHeight);
         return std::nullopt;
     }
+    // Made before anything is written, so a record that cannot be described leaves nothing.
+    const std::optional<std::string> json{eventJson(record)};
+    if (!json) {
+        log.error("event.json of track ", record.event.trackId, " does not fit ", jsonBufferBytes,
+                  " bytes");
+        return std::nullopt;
+    }
     const unsigned dirMode{directoryMode(fileMode)};
     const std::string dayPath{root + "/" + formatTime(record.wallTime, "%Y-%m-%d")};
     if (!makeDirectory(dayPath, dirMode, log)) {
@@ -262,14 +294,13 @@ std::optional<std::string> ViolationStore::save(const ViolationRecord& record) c
         log.error("mkdir ", tempPath, ": ", lastError());
         return std::nullopt;
     }
-    const std::string json{eventJson(record)};
     const bool written{
         (record.original.size == 0 ||
          writeFile(tempPath + "/" + originalName, record.original, fileMode, log)) &&
         (record.marked.size == 0 ||
          writeFile(tempPath + "/" + markedName, record.marked, fileMode, log)) &&
         writeFile(tempPath + "/" + eventName,
-                  StoredBytes{reinterpret_cast<const std::uint8_t*>(json.data()), json.size()},
+                  StoredBytes{reinterpret_cast<const std::uint8_t*>(json->data()), json->size()},
                   fileMode, log)};
     if (!written) {
         discard(tempPath);
