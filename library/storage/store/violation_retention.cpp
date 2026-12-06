@@ -7,6 +7,7 @@
 #include <system_error>
 #include <utility>
 
+#include "directory_list.h"
 #include "store_names.h"
 #include "volume.h"
 
@@ -47,7 +48,7 @@ bool validTail(std::string_view tail) {
 std::optional<std::uint64_t> sizeOfFiles(const fs::path& directory) {
     std::error_code error;
     std::uint64_t bytes{0};
-    for (const fs::directory_entry& entry : fs::directory_iterator{directory, error}) {
+    for (const fs::directory_entry& entry : listDirectory(directory, error)) {
         std::error_code status;
         if (!entry.is_regular_file(status) || entry.is_symlink(status)) {
             return std::nullopt;
@@ -100,12 +101,13 @@ std::optional<ViolationRetention> ViolationRetention::create(const RetentionConf
 // Removes the hidden temporary directories that an interrupted run left in the day directories.
 void ViolationRetention::sweepTemporaries() {
     std::error_code error;
-    for (const fs::directory_entry& day : fs::directory_iterator{fs::path{root}, error}) {
+    for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
         if (!isRealDirectory(day)) {
             continue;
         }
         const std::string dayName{day.path().filename().string()};
-        for (const fs::directory_entry& item : fs::directory_iterator{day.path(), error}) {
+        std::error_code dayError;
+        for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
             if (!isRealDirectory(item) ||
                 !isTemporaryViolation(dayName, item.path().filename().string()) ||
                 !sizeOfFiles(item.path())) {
@@ -118,6 +120,12 @@ void ViolationRetention::sweepTemporaries() {
                 log.warn("retention: removed leftover ", item.path().string());
             }
         }
+        if (dayError) {
+            log.warn("retention: cannot read ", day.path().string(), ": ", dayError.message());
+        }
+    }
+    if (error) {
+        log.warn("retention: cannot read ", root, ": ", error.message());
     }
 }
 
@@ -133,12 +141,13 @@ void ViolationRetention::rescan() {
     entries.clear();
     total = 0;
     std::error_code error;
-    for (const fs::directory_entry& day : fs::directory_iterator{fs::path{root}, error}) {
+    for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
         if (!isRealDirectory(day)) {
             continue;
         }
         const std::string dayName{day.path().filename().string()};
-        for (const fs::directory_entry& item : fs::directory_iterator{day.path(), error}) {
+        std::error_code dayError;
+        for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
             const std::string name{item.path().filename().string()};
             const std::optional<std::time_t> time{parseTime(dayName, name)};
             if (!time || !isRealDirectory(item) || !validTail(name.substr(timeNameLength))) {
@@ -149,6 +158,14 @@ void ViolationRetention::rescan() {
                 insert(Entry{item.path().string(), *time, *bytes});
             }
         }
+        if (dayError) {
+            log.error("retention: cannot read ", day.path().string(), ": ", dayError.message(),
+                      ", its violations are not counted");
+        }
+    }
+    if (error) {
+        log.error("retention: cannot read ", root, ": ", error.message(),
+                  ", the violations are not all counted");
     }
     log.info("retention: ", entries.size(), " violations, ", total, " bytes in ", root);
 }

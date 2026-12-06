@@ -6,6 +6,7 @@
 #include <system_error>
 #include <utility>
 
+#include "directory_list.h"
 #include "store_names.h"
 #include "video_file.h"
 #include "volume.h"
@@ -82,12 +83,13 @@ std::optional<RecordingRetention> RecordingRetention::create(const RecordingRete
 // Removes the hidden temporary files that an interrupted run left in the day directories.
 void RecordingRetention::sweepTemporaries() {
     std::error_code error;
-    for (const fs::directory_entry& day : fs::directory_iterator{fs::path{root}, error}) {
+    for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
         if (!isRealDirectory(day) ||
             !parseTime(day.path().filename().string(), "000000").has_value()) {
             continue;
         }
-        for (const fs::directory_entry& item : fs::directory_iterator{day.path(), error}) {
+        std::error_code dayError;
+        for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
             if (!isRealFile(item) || !isTemporary(item.path().filename().string())) {
                 continue;
             }
@@ -97,6 +99,13 @@ void RecordingRetention::sweepTemporaries() {
                 log.warn("recording retention: removed leftover ", item.path().string());
             }
         }
+        if (dayError) {
+            log.warn("recording retention: cannot read ", day.path().string(), ": ",
+                     dayError.message());
+        }
+    }
+    if (error) {
+        log.warn("recording retention: cannot read ", root, ": ", error.message());
     }
 }
 
@@ -112,12 +121,13 @@ void RecordingRetention::rescan() {
     entries.clear();
     total = 0;
     std::error_code error;
-    for (const fs::directory_entry& day : fs::directory_iterator{fs::path{root}, error}) {
+    for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
         if (!isRealDirectory(day)) {
             continue;
         }
         const std::string dayName{day.path().filename().string()};
-        for (const fs::directory_entry& item : fs::directory_iterator{day.path(), error}) {
+        std::error_code dayError;
+        for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
             const std::string name{item.path().filename().string()};
             if (!isRealFile(item) || !finalStem(name)) {
                 continue;
@@ -129,6 +139,14 @@ void RecordingRetention::rescan() {
                 insert(Entry{item.path().string(), *time, bytes});
             }
         }
+        if (dayError) {
+            log.error("recording retention: cannot read ", day.path().string(), ": ",
+                      dayError.message(), ", its segments are not counted");
+        }
+    }
+    if (error) {
+        log.error("recording retention: cannot read ", root, ": ", error.message(),
+                  ", the segments are not all counted");
     }
     log.info("recording retention: ", entries.size(), " segments, ", total, " bytes in ", root);
 }
