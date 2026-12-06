@@ -737,9 +737,13 @@ bool checkInput(AppOptions& options, const Logger& log) {
                   "to true (--session true)");
         return false;
     }
-    log.info("input.source is file: camera.node, camera.width and camera.height are not used",
+    // A video file is upright: camera.rotation is how the camera is mounted, and a 180 of the
+    // config would turn the demo upside down before the model.
+    log.info("input.source is file: camera.node, camera.width, camera.height and camera.rotation "
+             "are not used",
              options.violation ? ", violation is turned off" : "");
     options.violation = false;
+    options.rotation = Rotation::None;
     return true;
 }
 } // namespace

@@ -106,7 +106,7 @@ Runs the real pipeline on `.mp4` files instead of the camera.
 | Output | Written as `<name>.mp4.part`, renamed when the video is done. A rerun overwrites. Ctrl+C leaves only the `.part` |
 | Pace | Real time, as with the camera: frames the NPU cannot follow are dropped (about 13 fps out with `ppe6-960`, see `skipped` in the log) |
 | Failure | A bad video is skipped, the others run, exit code 1 at the end |
-| Not used | `camera.node`, `camera.width`, `camera.height`. Violations are off |
+| Not used | `camera.node`, `camera.width`, `camera.height`, `camera.rotation` (a video file is upright). Violations are off |
 | Required | `session.enabled` `true` |
 | Not supported | 10-bit, above 4K, size change inside a video, rotation flag of the file |
 

@@ -676,6 +676,13 @@ void checkInput(Check& check, const fs::path& root) {
                      file.options.inputPath == "demo",
                  "input: a file source with a path and the session");
     check.expect(!file.options.violation, "input: a file source turns the violations off");
+    std::vector<const char*> turned{demo};
+    turned.insert(turned.end(), {"--rotation", "180"});
+    check.expect(parse(turned).options.rotation == Rotation::None,
+                 "input: a video file is upright, the camera rotation is not used");
+    check.expect(parse({"--model", "m", "--rotation", "180"}).options.rotation ==
+                     Rotation::Rotate180,
+                 "input: the camera keeps its rotation");
     check.expect(parse({"--model", "m", "--input-path", "demo"}).options.violation,
                  "input: a path alone does not touch the camera run");
     check.expect(parse({"--model", "m", "--input-source", "video"}).status == ParseStatus::Invalid,
@@ -692,20 +699,23 @@ void checkInput(Check& check, const fs::path& root) {
 
     const std::string base{root.string()};
     writeDefaultConfig(root, R"({"model": "m", "input": {"source": "file", "path": "resource/demo"},
-                                 "session": {"enabled": true}})");
+                                 "camera": {"rotation": 180}, "session": {"enabled": true}})");
     const ParseResult fromFile{parseIn(base, {})};
     check.expect(fromFile.status == ParseStatus::Run &&
                      fromFile.options.inputSource == InputSource::File &&
                      fromFile.options.inputPath == base + "/resource/demo",
                  "input: a relative path of the file is relative to the application folder");
+    check.expect(fromFile.options.rotation == Rotation::None,
+                 "input: camera.rotation of the file is not used for a video file");
     check.expect(keptByResult(fromFile, fromFile.options.inputPath),
                  "input: the path points at a string the result keeps");
     check.expect(parseIn(base, {"--input-path", "cli"}).options.inputPath == "cli",
                  "input: a path of the command line is not joined");
     const ParseResult back{parseIn(base, {"--input-source", "camera"})};
     check.expect(back.status == ParseStatus::Run &&
-                     back.options.inputSource == InputSource::Camera && back.options.violation,
-                 "input: the command line switches back to the camera");
+                     back.options.inputSource == InputSource::Camera && back.options.violation &&
+                     back.options.rotation == Rotation::Rotate180,
+                 "input: the command line switches back to the camera, with its rotation");
     writeDefaultConfig(root, R"({"model": "m", "input": {"source": "tape"}})");
     check.expect(parseIn(base, {}).status == ParseStatus::Invalid,
                  "input: an unknown source in the file is refused");
