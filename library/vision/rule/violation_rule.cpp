@@ -132,22 +132,29 @@ void ViolationRule::advance(double seconds, const TrackedObject& person,
             countOverflow(1);
             return;
         }
-        episodes.push_back(Episode{person.id, seconds, seconds, false});
+        episodes.push_back(Episode{person.id, seconds, seconds, false, false});
         found = episodes.end() - 1;
     }
     found->lastSeconds = seconds;
-    if (!found->reported && seconds - found->startSeconds >= settings.holdSeconds) {
-        found->reported = true;
+    const bool due{!found->reported && seconds - found->startSeconds >= settings.holdSeconds};
+    if (due || found->resendAsked) {
         events.push_back(ViolationEvent{person.id, boxes.noHelmet, boxes.noVest,
                                         found->startSeconds, seconds, person.left, person.top,
-                                        person.right, person.bottom});
+                                        person.right, person.bottom, found->resendAsked});
+        found->reported = true;
+        found->resendAsked = false;
     }
 }
 
 void ViolationRule::dropEnded(double seconds) noexcept {
     episodes.erase(std::remove_if(episodes.begin(), episodes.end(),
                                   [this, seconds](const Episode& episode) {
-                                      return seconds - episode.lastSeconds > settings.gapSeconds;
+                                      const bool ended{seconds - episode.lastSeconds >
+                                                       settings.gapSeconds};
+                                      if (ended && episode.resendAsked) {
+                                          ++unsent;
+                                      }
+                                      return ended;
                                   }),
                    episodes.end());
 }
@@ -172,6 +179,9 @@ ViolationRule::update(double seconds, const std::vector<TrackedObject>& persons,
 }
 
 void ViolationRule::reset() noexcept {
+    unsent += static_cast<std::size_t>(
+        std::count_if(episodes.begin(), episodes.end(),
+                      [](const Episode& episode) { return episode.resendAsked; }));
     episodes.clear();
     events.clear();
 }
@@ -180,4 +190,17 @@ bool ViolationRule::isViolating(int trackId) const noexcept {
     return std::any_of(episodes.begin(), episodes.end(), [trackId](const Episode& episode) {
         return episode.trackId == trackId && episode.reported;
     });
+}
+
+bool ViolationRule::resend(int trackId) noexcept {
+    const auto found{
+        std::find_if(episodes.begin(), episodes.end(), [trackId](const Episode& episode) {
+            return episode.trackId == trackId && episode.reported;
+        })};
+    if (found == episodes.end()) {
+        ++unsent;
+        return false;
+    }
+    found->resendAsked = true;
+    return true;
 }

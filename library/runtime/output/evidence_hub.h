@@ -22,6 +22,9 @@ constexpr std::size_t evidenceSlotCount{2};
 constexpr std::size_t evidenceQueueCapacity{8};
 /** @brief Most violations that one frame can bring. */
 constexpr std::size_t maxEventsPerFrame{16};
+/** @brief Violations that the writer thread can hand back for a resend before the NPU thread
+ *         takes them: two frames of them. */
+constexpr std::size_t resendCapacity{2 * maxEventsPerFrame};
 
 /** @brief What the evidence thread is asked to do. */
 enum class EvidenceKind : std::uint8_t { Images, Clip };
@@ -74,6 +77,10 @@ struct EvidenceHub {
     /** Empty when clips are off (no time before and after). */
     std::optional<ClipRecorder> clips;
     Mailbox<EvidenceJob, evidenceQueueCapacity> queue;
+    /** Track identifiers of the violations whose evidence the writer thread dropped (no free
+     *  slot, a failed copy, a full queue, more than maxEventsPerFrame in a frame). The NPU thread
+     *  takes them and asks the rule to report them again (ViolationRule::resend). */
+    Mailbox<int, resendCapacity> resend;
 };
 
 /** @brief What makeEvidenceHub needs. */

@@ -42,8 +42,11 @@ struct PacketSinks {
 
 /** @brief Counts that the output branch keeps since its creation. */
 struct BranchCounts {
-    /** Violations that got no evidence slot, or whose evidence did not fit the queue. */
+    /** Violations that got no evidence slot, whose image copy failed, whose evidence did not fit
+     *  the queue, or beyond maxEventsPerFrame in a frame. Each is handed back for a resend. */
     std::size_t evidenceDropped{0};
+    /** Dropped violations that could not be handed back (the resend mailbox was full): lost. */
+    std::size_t resendRefused{0};
     /** Violations whose clip was skipped (no buffer, no key frame) or lost in the queue. */
     std::size_t clipsSkipped{0};
     /** Boxes that did not fit the overlay or the labels. */
