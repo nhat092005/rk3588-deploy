@@ -52,6 +52,7 @@ foreach(TEST_SRC ${TEST_SOURCES})
         PRIVATE logger_lib
                 dmabuf_lib
                 letterbox_lib
+                frame_source_lib
                 label_lib
                 process_lib
                 postproc_lib
