@@ -33,7 +33,7 @@
 | `camera.node` | `--node` | `/dev/video11` | string, not used with `input.source` `file` |
 | `camera.width` | `--width` | 3840 | number, even, 2 to 16384, not used with `input.source` `file` |
 | `camera.height` | `--height` | 2160 | number, even, 2 to 16384, not used with `input.source` `file` |
-| `camera.rotation` | `--rotation` | 0 | 0, 90, 180 or 270 degrees clockwise |
+| `camera.rotation` | `--rotation` | 0 | 0, 90, 180 or 270 degrees clockwise, not used with `input.source` `file` (a video file is upright) |
 | `encode.video_kbps` | `--video-kbps` | 20000 | number, 1 to 200000 |
 | `encode.jpeg_quality` | `--jpeg-quality` | 90 | number, 1 to 99 |
 | `encode.file_format` | `--file-format` | `h265` | `h265` or `mp4` |

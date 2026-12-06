@@ -67,8 +67,8 @@ struct AppOptions {
     /** Where the frames come from. With File, `inputPath` is a video file or a folder of them (the
      *  Pipeline takes one video file: the app runs the videos of a folder one after the other, and
      *  the session file is named after the video), and
-     *  the camera options except `rotation` are not used. The run needs the session on (it is the
-     *  output), and the violations are turned off. */
+     *  the camera options are not used: a video file is upright, so `rotation` is set to None. The
+     *  run needs the session on (it is the output), and the violations are turned off. */
     InputSource inputSource{InputSource::Camera};
     std::string_view inputPath;
     /** Camera capture node and the frame size to ask for. */
