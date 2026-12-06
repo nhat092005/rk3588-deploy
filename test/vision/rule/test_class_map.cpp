@@ -44,9 +44,9 @@ void checkAccepted(Check& check, const Logger& quiet) {
     const ClassMap six{defaultClassMap()};
     check.expect(six.names.size() == 6 && six.names[4] == "RegularHat" && six.names[5] == "Person",
                  "the default list has 6 classes, RegularHat at 4 and Person at 5");
-    check.expect(six.person == 5 && six.noHelmet == std::vector<int>{1} &&
+    check.expect(six.person == 5 && six.noHelmet == std::vector<int>{1, 4} &&
                      six.noVest == std::vector<int>{2},
-                 "the default roles are at 5, 1 and 2");
+                 "the default roles: person 5, no_helmet 1 and 4 (RegularHat), no_vest 2");
     const ViolationConfig rule;
     check.expect(six.person == rule.personClass && six.noHelmet == rule.noHelmetClasses &&
                      six.noVest == rule.noVestClasses,
@@ -55,12 +55,11 @@ void checkAccepted(Check& check, const Logger& quiet) {
     check.expect(five && five->names.size() == 5 && five->person == 4 &&
                      five->noHelmet == std::vector<int>{1} && five->noVest == std::vector<int>{2},
                  "a 5-class list has Person where it is put");
-    std::vector<ClassSpec> withHat{defaultClassSpecs()};
-    withHat[4].role = ClassRole::NoHelmet;
-    const std::optional<ClassMap> hat{makeClassMap(withHat, quiet)};
-    check.expect(hat && hat->noHelmet == std::vector<int>{1, 4} &&
-                     hat->noVest == std::vector<int>{2},
-                 "RegularHat as no_helmet: two classes share the role");
+    std::vector<ClassSpec> plainHat{defaultClassSpecs()};
+    plainHat[4].role = ClassRole::None;
+    const std::optional<ClassMap> hat{makeClassMap(plainHat, quiet)};
+    check.expect(hat && hat->noHelmet == std::vector<int>{1} && hat->noVest == std::vector<int>{2},
+                 "RegularHat without a role leaves NoHelmet alone in no_helmet");
     std::vector<ClassSpec> shuffled{{"Person", ClassRole::Person},
                                     {"a", ClassRole::NoVest},
                                     {"b_2-c", ClassRole::None},

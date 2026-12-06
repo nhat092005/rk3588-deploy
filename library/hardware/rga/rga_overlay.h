@@ -50,14 +50,14 @@ constexpr std::uint32_t violatorColor{0x00E6FFU};
 constexpr std::uint32_t unknownColor{0x808080U};
 
 /** @brief The styles of the 6-class model of this project by class index: Helmet, NoHelmet,
- *         NoVest, Vest, RegularHat, Person. The application builds the styles from its class list
- *         instead (see classStylesFor below). */
+ *         NoVest, Vest, RegularHat (red: a no_helmet class like NoHelmet), Person. The application
+ *         builds the styles from its class list instead (see classStylesFor below). */
 constexpr std::array<BoxStyle, 6> defaultClassStyles{{
     {helmetColor, defaultBoxThickness},
     {noHelmetColor, defaultBoxThickness},
     {noVestColor, defaultBoxThickness},
     {vestColor, defaultBoxThickness},
-    {regularHatColor, defaultBoxThickness},
+    {noHelmetColor, defaultBoxThickness},
     {personColor, defaultBoxThickness},
 }};
 

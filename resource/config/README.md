@@ -81,7 +81,7 @@
   {"name": "NoHelmet", "role": "no_helmet"},
   {"name": "NoVest", "role": "no_vest"},
   {"name": "Vest"},
-  {"name": "RegularHat"},
+  {"name": "RegularHat", "role": "no_helmet"},
   {"name": "Person", "role": "person"}
 ]
 ```

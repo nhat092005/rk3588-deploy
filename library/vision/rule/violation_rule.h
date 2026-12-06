@@ -17,6 +17,8 @@ constexpr int defaultPersonClass{5};
 constexpr int defaultNoHelmetClass{1};
 /** @brief Class index of NoVest. */
 constexpr int defaultNoVestClass{2};
+/** @brief Class index of RegularHat: a cap is not a helmet, so it is a no_helmet class too. */
+constexpr int defaultRegularHatClass{4};
 /** @brief A NoHelmet or NoVest box needs at least this confidence to count. */
 constexpr float defaultViolationConfidence{0.25F};
 /** @brief A violation is reported after it has lasted this long, in seconds. */
@@ -31,7 +33,7 @@ constexpr std::size_t defaultRuleCapacity{128};
 struct ViolationConfig {
     int personClass{defaultPersonClass};
     /** Classes that mean a head without a helmet, at least one. */
-    std::vector<int> noHelmetClasses{defaultNoHelmetClass};
+    std::vector<int> noHelmetClasses{defaultNoHelmetClass, defaultRegularHatClass};
     /** Classes that mean a body without a vest, at least one. */
     std::vector<int> noVestClasses{defaultNoVestClass};
     float minConfidence{defaultViolationConfidence};

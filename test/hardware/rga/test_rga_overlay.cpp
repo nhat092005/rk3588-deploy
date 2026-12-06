@@ -248,8 +248,9 @@ void checkStyles(Check& check, const Logger& log) {
     };
     check.expect(scene.overlay.draw(scene.handle, boxes), "draw succeeds");
     check.expect(scene.image.beginCpuAccess(), "CPU access");
-    const std::array<Paint, 8> expected{Paint::Helmet,  Paint::NoHelmet,   Paint::NoVest,
-                                        Paint::Vest,    Paint::RegularHat, Paint::Person,
+    // RegularHat (4) has the role no_helmet, so it is red like NoHelmet.
+    const std::array<Paint, 8> expected{Paint::Helmet,  Paint::NoHelmet, Paint::NoVest,
+                                        Paint::Vest,    Paint::NoHelmet, Paint::Person,
                                         Paint::Unknown, Paint::Violator};
     for (std::size_t index{0}; index < expected.size(); ++index) {
         check.expect(leftEdge(scene.image, boxes.at(index).box) == expected.at(index),
@@ -269,11 +270,11 @@ void checkStyles(Check& check, const Logger& log) {
 void checkClassStyles(Check& check) {
     const std::vector<int> noHelmet{1};
     const std::vector<int> noVest{2};
-    const std::vector<BoxStyle> six{classStylesFor(6, 5, noHelmet, noVest)};
+    const std::vector<BoxStyle> six{classStylesFor(6, 5, {1, 4}, noVest)};
     check.expect(six.size() == 6 && six[0].color == helmetColor && six[1].color == noHelmetColor &&
                      six[2].color == noVestColor && six[3].color == vestColor &&
-                     six[4].color == regularHatColor && six[5].color == personColor,
-                 "the 6 classes of the project get the colours of defaultClassStyles");
+                     six[4].color == noHelmetColor && six[5].color == personColor,
+                 "the 6 classes of the project, RegularHat no_helmet, get defaultClassStyles");
     for (std::size_t index{0}; index < six.size(); ++index) {
         check.expect(six[index].color == defaultClassStyles.at(index).color &&
                          six[index].thickness == defaultClassStyles.at(index).thickness,
@@ -288,9 +289,9 @@ void checkClassStyles(Check& check) {
                      many[7].color == unknownColor,
                  "plain classes beyond the palette are gray");
     check.expect(classStylesFor(0, 0, noHelmet, noVest).empty(), "no class, no style");
-    const std::vector<BoxStyle> hat{classStylesFor(6, 5, {1, 4}, noVest)};
-    check.expect(hat[4].color == noHelmetColor && hat[3].color == vestColor,
-                 "RegularHat as no_helmet is drawn red, the plain classes keep their colours");
+    const std::vector<BoxStyle> hat{classStylesFor(6, 5, noHelmet, noVest)};
+    check.expect(hat[4].color == regularHatColor && hat[3].color == vestColor,
+                 "RegularHat without a role is a plain class, drawn purple");
 }
 
 void checkViolatorOnTop(Check& check, const Logger& log) {
@@ -323,9 +324,8 @@ void checkJobs(Check& check, const Logger& log) {
     }
     check.expect(scene.overlay.draw(scene.handle, boxes), "draw of 30 boxes succeeds");
     check.expect(scene.image.beginCpuAccess(), "CPU access");
-    constexpr std::array<Paint, classCount> byClass{Paint::Helmet,     Paint::NoHelmet,
-                                                    Paint::NoVest,     Paint::Vest,
-                                                    Paint::RegularHat, Paint::Person};
+    constexpr std::array<Paint, classCount> byClass{Paint::Helmet, Paint::NoHelmet, Paint::NoVest,
+                                                    Paint::Vest,   Paint::NoHelmet, Paint::Person};
     bool allRight{true};
     for (std::size_t index{0}; index < boxes.size(); ++index) {
         allRight = allRight && topEdge(scene.image, boxes.at(index).box) ==

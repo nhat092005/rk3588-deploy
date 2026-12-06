@@ -48,7 +48,8 @@ std::optional<ClassRole> parseClassRole(std::string_view text);
 
 /**
  * @brief The classes of this project's 6-class model: Helmet, NoHelmet (no_helmet), NoVest
- *        (no_vest), Vest, RegularHat, Person (person). Used when the config gives no classes.
+ *        (no_vest), Vest, RegularHat (no_helmet: a cap is not a helmet), Person (person). Used when
+ *        the config gives no classes.
  */
 std::vector<ClassSpec> defaultClassSpecs();
 

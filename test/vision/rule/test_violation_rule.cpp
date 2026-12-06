@@ -141,12 +141,14 @@ std::size_t reportsOf(const Logger& log, const std::vector<Detection>& boxes,
     return runFrames(rule, {person(firstPerson)}, boxes, holdFrames).size();
 }
 
-// Two classes with the role no_helmet (NoHelmet and RegularHat): either one is a violation.
+// Two classes with the role no_helmet (NoHelmet and RegularHat, the default): either one is a
+// violation.
 void checkSharedRole(Check& check, const Logger& log) {
-    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}) == 0,
+    ViolationConfig plain;
+    plain.noHelmetClasses = {noHelmetClass};
+    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}, plain) == 0,
                  "RegularHat without a role is not a violation");
-    ViolationConfig hat;
-    hat.noHelmetClasses = {noHelmetClass, regularHatClass};
+    const ViolationConfig hat;
     check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}, hat) == 1,
                  "RegularHat as no_helmet is a violation");
     check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY)}, hat) == 1,

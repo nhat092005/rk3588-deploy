@@ -53,9 +53,9 @@ std::optional<ClassRole> parseClassRole(std::string_view text) {
 }
 
 std::vector<ClassSpec> defaultClassSpecs() {
-    return {{"Helmet", ClassRole::None},     {"NoHelmet", ClassRole::NoHelmet},
-            {"NoVest", ClassRole::NoVest},   {"Vest", ClassRole::None},
-            {"RegularHat", ClassRole::None}, {"Person", ClassRole::Person}};
+    return {{"Helmet", ClassRole::None},         {"NoHelmet", ClassRole::NoHelmet},
+            {"NoVest", ClassRole::NoVest},       {"Vest", ClassRole::None},
+            {"RegularHat", ClassRole::NoHelmet}, {"Person", ClassRole::Person}};
 }
 
 ClassMap defaultClassMap() {
