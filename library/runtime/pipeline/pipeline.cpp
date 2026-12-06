@@ -25,6 +25,7 @@
 #include "postprocess.h"
 #include "record_worker.h"
 #include "session_worker.h"
+#include "stall_guard.h"
 #include "stream_worker.h"
 #include "rga.h"
 #include "stage_stats.h"
@@ -158,6 +159,8 @@ struct PipelineState {
     Mailbox<InferJob> toNpu;
     Mailbox<OutputJob> toWriter;
     Counters counters;
+    // Waits for a frame that timed out in a row. Camera thread only.
+    StallGuard stall;
     std::atomic<bool> failed{false};
     // The camera thread ended the run by itself: the video is over, or the frame count was reached.
     // Not a signal, not a failure.
@@ -445,8 +448,19 @@ Fetch fetchFrame(PipelineState& state, const StopSignal& stop,
             state.log.info("the source has no more frames");
             return Fetch::Ended;
         }
+        if (waited == WaitStatus::Timeout) {
+            // A short stall (a slow disk, a busy decoder) is waited out; a long one fails.
+            if (state.stall.timedOut()) {
+                state.log.warn("no frame from the source, wait ", state.stall.timeouts(), " of ",
+                               defaultStallLimit, " that time out in a row");
+                continue;
+            }
+            state.log.error("no frame from the source for ", defaultStallLimit,
+                            " waits in a row: the source is lost");
+            return Fetch::Failed;
+        }
         if (waited != WaitStatus::Ready) {
-            state.log.error("no frame from the camera");
+            state.log.error("waiting for a frame failed");
             return Fetch::Failed;
         }
         const Dequeued dequeued{state.camera->dequeue()};
@@ -457,6 +471,7 @@ Fetch fetchFrame(PipelineState& state, const StopSignal& stop,
             continue;
         }
         frame = dequeued.frame;
+        state.stall.frameArrived();
         if (lastSequence && frame.sequence > *lastSequence + 1) {
             const std::int64_t gap{frame.sequence - *lastSequence - 1};
             state.counters.droppedCamera.fetch_add(gap);
