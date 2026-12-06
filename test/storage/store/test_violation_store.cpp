@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -429,6 +430,44 @@ void checkFailure(Check& check, const fs::path& root, const Logger& log) {
     check.expect(!fs::exists(root / "2026-11-18"), "a failed save leaves no directory");
 }
 
+// NaN and infinity are not JSON: they are written as null. Numbers so big that event.json does
+// not fit its buffer fail the save, with nothing left behind (the old code read past the buffer).
+void checkOddNumbers(Check& check, const fs::path& root, const Logger& log) {
+    const std::optional<ViolationStore> store{storeAt(root, log)};
+    if (!store) {
+        check.expect(false, "store created");
+        return;
+    }
+    const Images images;
+    ViolationEvent odd{eventOf(firstTrack, true, false)};
+    odd.left = std::numeric_limits<float>::quiet_NaN();
+    odd.right = std::numeric_limits<float>::infinity();
+    odd.startSeconds = -std::numeric_limits<double>::infinity();
+    const std::optional<std::string> saved{store->save(recordOf(odd, images, false, wallTime()))};
+    check.expect(saved.has_value(), "odd numbers: saved");
+    if (saved) {
+        const std::string json{readText(fs::path{*saved} / "event.json")};
+        check.expect(contains(json, "\"left\": null") && contains(json, "\"right\": null") &&
+                         contains(json, "\"start_seconds\": null") &&
+                         contains(json, "\"top\": 200.0") && !contains(json, "nan") &&
+                         !contains(json, "inf"),
+                     "odd numbers: NaN and infinity are null, the others stay");
+    }
+    ViolationEvent huge{eventOf(secondTrack, false, true)};
+    huge.startSeconds = std::numeric_limits<double>::max();
+    huge.nowSeconds = std::numeric_limits<double>::max();
+    huge.left = std::numeric_limits<float>::max();
+    huge.top = std::numeric_limits<float>::max();
+    huge.right = std::numeric_limits<float>::max();
+    huge.bottom = std::numeric_limits<float>::max();
+    check.expect(!store->save(recordOf(huge, images, false, wallTime())),
+                 "huge numbers: the save fails");
+    std::error_code error;
+    const auto entries{std::distance(fs::directory_iterator{root / "2026-11-16", error},
+                                     fs::directory_iterator{})};
+    check.expect(!error && entries == 1, "huge numbers: nothing is left behind");
+}
+
 void checkMode(Check& check, const fs::path& root, const Logger& log) {
     const std::optional<ViolationStore> store{storeAt(root, log, wideMode)};
     if (!store) {
@@ -470,6 +509,7 @@ int main() {
     withRoot(check, log, checkRefusals);
     withRoot(check, log, checkFailure);
     withRoot(check, log, checkMode);
+    withRoot(check, log, checkOddNumbers);
     if (check.ok()) {
         log.info("PASS");
         return EXIT_SUCCESS;

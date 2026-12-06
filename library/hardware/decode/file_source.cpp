@@ -23,6 +23,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 }
 #include "cpu_affinity.h"
+#include "pts_clock.h"
 #include "rk_mpi.h"
 
 namespace {
@@ -153,10 +154,8 @@ struct FileSource::State {
     bool endSent{false};
     bool gotEnd{false};
     std::deque<Decoded> decoded;
-    std::int64_t decodedCount{0};
     std::optional<Clock::time_point> origin;
-    std::int64_t originPts{0};
-    double lastSeconds{0.0};
+    PtsClock clock;
     std::int64_t sequence{0};
     // Shared with the pipeline.
     mutable std::mutex mutex;
@@ -342,19 +341,15 @@ bool FileSource::State::configure(MppFrame frame) {
     return true;
 }
 
-// When the frame with this pts is released: the first frame sets the origin of the clock. A file
-// without pts is paced by the frame rate. Time never goes back.
+// When the frame with this pts is released: the first frame sets the origin of the clock. A frame
+// without pts is paced by the frame rate. Time never goes back (PtsClock).
 Clock::time_point FileSource::State::dueOf(std::int64_t pts) {
-    const bool hasPts{pts != AV_NOPTS_VALUE};
     if (!origin) {
         origin = Clock::now();
-        originPts = pts;
     }
-    double seconds{hasPts ? static_cast<double>(pts - originPts) * timeBase
-                          : static_cast<double>(decodedCount) * frameSeconds};
-    seconds = std::max(seconds, lastSeconds);
-    lastSeconds = seconds;
-    ++decodedCount;
+    const std::optional<std::int64_t> known{pts != AV_NOPTS_VALUE ? std::optional{pts}
+                                                                  : std::nullopt};
+    const double seconds{clock.next(known, timeBase, frameSeconds)};
     return *origin +
            std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>{seconds});
 }

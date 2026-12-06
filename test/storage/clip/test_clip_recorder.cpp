@@ -258,6 +258,7 @@ void checkOversizeAndFull(Check& check, const Logger& log) {
     const std::optional<ClipRef> clip{recorder.finished()};
     check.expect(clip.has_value() && clip->size <= burstLimit,
                  "a full clip buffer finishes the clip and never overflows");
+    check.expect(recorder.cutCount() == 1, "the clip that ended early is counted");
 }
 
 void checkConfig(Check& check, const Logger& log) {

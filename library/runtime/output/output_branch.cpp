@@ -556,5 +556,8 @@ void OutputBranch::finish() noexcept {
 BranchCounts OutputBranch::counts() const noexcept {
     BranchCounts result{state->totals};
     result.boxesDropped = state->overlay.overflowCount() + state->labels.overflowCount();
+    if (const ClipRecorder * clips{state->recorder()}; clips != nullptr) {
+        result.clipsCut = clips->cutCount();
+    }
     return result;
 }

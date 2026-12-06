@@ -769,7 +769,8 @@ void reportWriter(PipelineState& state, WriterStats& stats) {
         Fixed{scale.maximum, timePrecision}, ", encode ", Fixed{encode.median, timePrecision}, "/",
         Fixed{encode.maximum, timePrecision}, ", frames ", counts.frames, ", video dropped ",
         state.counters.droppedOutput.load(), ", evidence dropped ", counts.evidenceDropped,
-        ", clips skipped ", counts.clipsSkipped, ", boxes dropped ", counts.boxesDropped);
+        ", clips skipped ", counts.clipsSkipped, ", clips cut ", counts.clipsCut,
+        ", boxes dropped ", counts.boxesDropped);
     stats.copy.clear();
     stats.draw.clear();
     stats.scale.clear();
