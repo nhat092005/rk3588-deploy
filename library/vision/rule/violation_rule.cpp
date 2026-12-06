@@ -58,12 +58,26 @@ int attachTo(const Detection& box, const std::vector<TrackedObject>& persons, st
     return best.index;
 }
 
+bool contains(const std::vector<int>& classes, int classId) noexcept {
+    return std::find(classes.begin(), classes.end(), classId) != classes.end();
+}
+
+// Each class list is not empty, has no negative index, and no class is in two of the roles.
+bool classesValid(const ViolationConfig& config) {
+    if (config.personClass < 0 || config.noHelmetClasses.empty() || config.noVestClasses.empty()) {
+        return false;
+    }
+    const auto usable{
+        [&config](int classId) { return classId >= 0 && classId != config.personClass; }};
+    const auto helmetUsable{
+        [&](int classId) { return usable(classId) && !contains(config.noVestClasses, classId); }};
+    return std::all_of(config.noHelmetClasses.begin(), config.noHelmetClasses.end(),
+                       helmetUsable) &&
+           std::all_of(config.noVestClasses.begin(), config.noVestClasses.end(), usable);
+}
+
 bool configValid(const ViolationConfig& config) {
-    const bool classesValid{config.personClass >= 0 && config.noHelmetClass >= 0 &&
-                            config.noVestClass >= 0 && config.personClass != config.noHelmetClass &&
-                            config.personClass != config.noVestClass &&
-                            config.noHelmetClass != config.noVestClass};
-    return classesValid && config.minConfidence >= 0.0F && config.minConfidence <= 1.0F &&
+    return classesValid(config) && config.minConfidence >= 0.0F && config.minConfidence <= 1.0F &&
            config.holdSeconds > 0.0 && config.gapSeconds >= 0.0 && config.capacity > 0;
 }
 } // namespace
@@ -88,9 +102,11 @@ ViolationRule::ViolationRule(const ViolationConfig& config, const Logger& logger
 std::optional<ViolationRule> ViolationRule::create(const ViolationConfig& config,
                                                    const Logger& log) {
     if (!configValid(config)) {
-        log.error("bad violation config: classes ", config.personClass, " ", config.noHelmetClass,
-                  " ", config.noVestClass, " confidence ", config.minConfidence, " hold ",
-                  config.holdSeconds, " gap ", config.gapSeconds, " capacity ", config.capacity);
+        log.error("bad violation config: person class ", config.personClass, ", ",
+                  config.noHelmetClasses.size(), " no_helmet and ", config.noVestClasses.size(),
+                  " no_vest classes (each at least one, none negative or shared), confidence ",
+                  config.minConfidence, " hold ", config.holdSeconds, " gap ", config.gapSeconds,
+                  " capacity ", config.capacity);
         return std::nullopt;
     }
     return ViolationRule{config, log};
@@ -107,8 +123,8 @@ void ViolationRule::attachBoxes(const std::vector<TrackedObject>& persons, std::
                                 const std::vector<Detection>& detections) noexcept {
     attached.assign(count, Attached{});
     for (const Detection& box : detections) {
-        const bool helmet{box.classId == settings.noHelmetClass};
-        const bool vest{box.classId == settings.noVestClass};
+        const bool helmet{contains(settings.noHelmetClasses, box.classId)};
+        const bool vest{contains(settings.noVestClasses, box.classId)};
         if ((!helmet && !vest) || box.confidence < settings.minConfidence) {
             continue;
         }

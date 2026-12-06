@@ -50,28 +50,31 @@ constexpr std::uint32_t violatorColor{0x00E6FFU};
 constexpr std::uint32_t unknownColor{0x808080U};
 
 /** @brief The styles of the 6-class model of this project by class index: Helmet, NoHelmet,
- *         NoVest, Vest, RegularHat, Person. The application builds the styles from its class list
- *         instead (see classStylesFor below). */
+ *         NoVest, Vest, RegularHat (red: a no_helmet class like NoHelmet), Person. The application
+ *         builds the styles from its class list instead (see classStylesFor below). */
 constexpr std::array<BoxStyle, 6> defaultClassStyles{{
     {helmetColor, defaultBoxThickness},
     {noHelmetColor, defaultBoxThickness},
     {noVestColor, defaultBoxThickness},
     {vestColor, defaultBoxThickness},
-    {regularHatColor, defaultBoxThickness},
+    {noHelmetColor, defaultBoxThickness},
     {personColor, defaultBoxThickness},
 }};
 
 /**
- * @brief The styles of a model with `count` classes, by class index. The classes with a role keep
- *        their colour: Person white, NoHelmet red, NoVest orange. The others take, in the order of
- *        their index, Helmet green, Vest teal and RegularHat purple, and gray after that.
+ * @brief The styles of a model with `count` classes, by class index. The classes with a role take
+ *        the colour of its meaning: Person white, every no_helmet class red, every no_vest class
+ *        orange. The others take, in the order of their index, Helmet green, Vest teal and
+ *        RegularHat purple, and gray after that.
  * @param count Number of classes.
  * @param person Index of the Person class.
- * @param noHelmet Index of the NoHelmet class.
- * @param noVest Index of the NoVest class.
+ * @param noHelmet Indices of the no_helmet classes.
+ * @param noVest Indices of the no_vest classes.
  * @return One style per class, the line width defaultBoxThickness.
  */
-std::vector<BoxStyle> classStylesFor(std::size_t count, int person, int noHelmet, int noVest);
+std::vector<BoxStyle> classStylesFor(std::size_t count, int person,
+                                     const std::vector<int>& noHelmet,
+                                     const std::vector<int>& noVest);
 
 /** @brief What to draw on and with which styles. */
 struct OverlayConfig {
