@@ -1,5 +1,6 @@
 #include "pipeline.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -218,10 +219,13 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     }
     for (std::size_t index{0}; index < classes.names.size(); ++index) {
         const int classId{static_cast<int>(index)};
-        const char* role{classId == classes.person     ? " (person)"
-                         : classId == classes.noHelmet ? " (no_helmet)"
-                         : classId == classes.noVest   ? " (no_vest)"
-                                                       : ""};
+        const auto listed{[classId](const std::vector<int>& role) {
+            return std::find(role.begin(), role.end(), classId) != role.end();
+        }};
+        const char* role{classId == classes.person  ? " (person)"
+                         : listed(classes.noHelmet) ? " (no_helmet)"
+                         : listed(classes.noVest)   ? " (no_vest)"
+                                                    : ""};
         log.info("class ", index, ": ", classes.names[index], role);
     }
     PostprocessConfig post{*shape};
@@ -229,8 +233,8 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     post.confThreshold = detectionConfidence;
     ViolationConfig ruleConfig;
     ruleConfig.personClass = classes.person;
-    ruleConfig.noHelmetClass = classes.noHelmet;
-    ruleConfig.noVestClass = classes.noVest;
+    ruleConfig.noHelmetClasses = classes.noHelmet;
+    ruleConfig.noVestClasses = classes.noVest;
     ruleConfig.holdSeconds = options.holdSeconds;
     ruleConfig.gapSeconds = options.gapSeconds;
     ruleConfig.minConfidence = options.minConfidence;

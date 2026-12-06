@@ -267,7 +267,9 @@ void checkStyles(Check& check, const Logger& log) {
 // The styles built from a class list: roles keep their colour, the others take the plain colours in
 // turn, and the colours do not depend on where the roles sit.
 void checkClassStyles(Check& check) {
-    const std::vector<BoxStyle> six{classStylesFor(6, 5, 1, 2)};
+    const std::vector<int> noHelmet{1};
+    const std::vector<int> noVest{2};
+    const std::vector<BoxStyle> six{classStylesFor(6, 5, noHelmet, noVest)};
     check.expect(six.size() == 6 && six[0].color == helmetColor && six[1].color == noHelmetColor &&
                      six[2].color == noVestColor && six[3].color == vestColor &&
                      six[4].color == regularHatColor && six[5].color == personColor,
@@ -277,15 +279,18 @@ void checkClassStyles(Check& check) {
                          six[index].thickness == defaultClassStyles.at(index).thickness,
                      "classStylesFor of the default roles is defaultClassStyles");
     }
-    const std::vector<BoxStyle> five{classStylesFor(5, 4, 1, 2)};
+    const std::vector<BoxStyle> five{classStylesFor(5, 4, noHelmet, noVest)};
     check.expect(five.size() == 5 && five[3].color == vestColor && five[4].color == personColor,
                  "a 5-class list keeps Person white");
-    const std::vector<BoxStyle> many{classStylesFor(8, 0, 1, 2)};
+    const std::vector<BoxStyle> many{classStylesFor(8, 0, noHelmet, noVest)};
     check.expect(many[3].color == helmetColor && many[4].color == vestColor &&
                      many[5].color == regularHatColor && many[6].color == unknownColor &&
                      many[7].color == unknownColor,
                  "plain classes beyond the palette are gray");
-    check.expect(classStylesFor(0, 0, 1, 2).empty(), "no class, no style");
+    check.expect(classStylesFor(0, 0, noHelmet, noVest).empty(), "no class, no style");
+    const std::vector<BoxStyle> hat{classStylesFor(6, 5, {1, 4}, noVest)};
+    check.expect(hat[4].color == noHelmetColor && hat[3].color == vestColor,
+                 "RegularHat as no_helmet is drawn red, the plain classes keep their colours");
 }
 
 void checkViolatorOnTop(Check& check, const Logger& log) {

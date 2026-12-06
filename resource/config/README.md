@@ -92,10 +92,10 @@
 | `no_helmet` | A box of this class inside a person is a missing helmet |
 | `no_vest` | A box of this class inside a person is a missing vest |
 
-- Each of the three roles is given to exactly one class. A name is 1 to 10 characters: letters, digits, `_` or `-` (a label is `! #id name 100%` in 24 characters).
+- `person` is given to exactly one class (the tracker follows it). `no_helmet` and `no_vest` are given to at least one class each and may be given to several, such as NoHelmet and RegularHat that both mean a head without a helmet; a class has one role at most. A name is 1 to 10 characters: letters, digits, `_` or `-` (a label is `! #id name 100%` in 24 characters).
 - Without `classes` the six classes above are used. A model with another class count needs its own list: the app stops at start, before it opens the camera, when the count of the model and the list differ.
 - The name of a role is not stored in the violation: `event.json` keeps `NoHelmet`, `NoVest` and `NoHelmetNoVest` whatever the names are.
-- Colours follow the roles: Person white, `no_helmet` red, `no_vest` orange. The other classes take green, teal and purple in the order of their index, gray after that.
+- Colours follow the roles: Person white, every `no_helmet` class red, every `no_vest` class orange. The other classes take green, teal and purple in the order of their index, gray after that.
 
 ## Violation switches
 

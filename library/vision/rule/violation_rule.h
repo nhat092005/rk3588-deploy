@@ -30,8 +30,10 @@ constexpr std::size_t defaultRuleCapacity{128};
 /** @brief Classes and times of the violation rule. */
 struct ViolationConfig {
     int personClass{defaultPersonClass};
-    int noHelmetClass{defaultNoHelmetClass};
-    int noVestClass{defaultNoVestClass};
+    /** Classes that mean a head without a helmet, at least one. */
+    std::vector<int> noHelmetClasses{defaultNoHelmetClass};
+    /** Classes that mean a body without a vest, at least one. */
+    std::vector<int> noVestClasses{defaultNoVestClass};
     float minConfidence{defaultViolationConfidence};
     double holdSeconds{defaultHoldSeconds};
     double gapSeconds{defaultGapSeconds};

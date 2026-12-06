@@ -41,15 +41,6 @@ std::string_view roleText(ClassRole role) {
     return "none";
 }
 
-// The index of a role in the map, set at the first class that has it. false when it was already
-// set.
-bool place(int& slot, std::size_t index) {
-    if (slot >= 0) {
-        return false;
-    }
-    slot = static_cast<int>(index);
-    return true;
-}
 } // namespace
 
 std::optional<ClassRole> parseClassRole(std::string_view text) {
@@ -86,31 +77,31 @@ std::optional<ClassMap> makeClassMap(const std::vector<ClassSpec>& specs, const 
             return std::nullopt;
         }
         map.names.push_back(spec.name);
-        bool placed{true};
+        const auto classId{static_cast<int>(index)};
         switch (spec.role) {
         case ClassRole::Person:
-            placed = place(map.person, index);
+            if (map.person >= 0) {
+                log.error("classes: the role person is given to more than one class");
+                return std::nullopt;
+            }
+            map.person = classId;
             break;
         case ClassRole::NoHelmet:
-            placed = place(map.noHelmet, index);
+            map.noHelmet.push_back(classId);
             break;
         case ClassRole::NoVest:
-            placed = place(map.noVest, index);
+            map.noVest.push_back(classId);
             break;
         case ClassRole::None:
             break;
         }
-        if (!placed) {
-            log.error("classes: the role ", roleText(spec.role),
-                      " is given to more than one class");
-            return std::nullopt;
-        }
     }
-    const std::array<std::pair<int, ClassRole>, 3> required{{{map.person, ClassRole::Person},
-                                                             {map.noHelmet, ClassRole::NoHelmet},
-                                                             {map.noVest, ClassRole::NoVest}}};
-    for (const auto& [slot, role] : required) {
-        if (slot < 0) {
+    const std::array<std::pair<bool, ClassRole>, 3> required{
+        {{map.person >= 0, ClassRole::Person},
+         {!map.noHelmet.empty(), ClassRole::NoHelmet},
+         {!map.noVest.empty(), ClassRole::NoVest}}};
+    for (const auto& [present, role] : required) {
+        if (!present) {
             log.error("classes: no class has the role ", roleText(role));
             return std::nullopt;
         }

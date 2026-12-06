@@ -44,21 +44,30 @@ void checkAccepted(Check& check, const Logger& quiet) {
     const ClassMap six{defaultClassMap()};
     check.expect(six.names.size() == 6 && six.names[4] == "RegularHat" && six.names[5] == "Person",
                  "the default list has 6 classes, RegularHat at 4 and Person at 5");
-    check.expect(six.person == 5 && six.noHelmet == 1 && six.noVest == 2,
+    check.expect(six.person == 5 && six.noHelmet == std::vector<int>{1} &&
+                     six.noVest == std::vector<int>{2},
                  "the default roles are at 5, 1 and 2");
-    check.expect(six.person == defaultPersonClass && six.noHelmet == defaultNoHelmetClass &&
-                     six.noVest == defaultNoVestClass,
+    const ViolationConfig rule;
+    check.expect(six.person == rule.personClass && six.noHelmet == rule.noHelmetClasses &&
+                     six.noVest == rule.noVestClasses,
                  "the default roles are the defaults of the violation rule");
     const std::optional<ClassMap> five{makeClassMap(fiveClasses(), quiet)};
-    check.expect(five && five->names.size() == 5 && five->person == 4 && five->noHelmet == 1 &&
-                     five->noVest == 2,
+    check.expect(five && five->names.size() == 5 && five->person == 4 &&
+                     five->noHelmet == std::vector<int>{1} && five->noVest == std::vector<int>{2},
                  "a 5-class list has Person where it is put");
+    std::vector<ClassSpec> withHat{defaultClassSpecs()};
+    withHat[4].role = ClassRole::NoHelmet;
+    const std::optional<ClassMap> hat{makeClassMap(withHat, quiet)};
+    check.expect(hat && hat->noHelmet == std::vector<int>{1, 4} &&
+                     hat->noVest == std::vector<int>{2},
+                 "RegularHat as no_helmet: two classes share the role");
     std::vector<ClassSpec> shuffled{{"Person", ClassRole::Person},
                                     {"a", ClassRole::NoVest},
                                     {"b_2-c", ClassRole::None},
                                     {"c", ClassRole::NoHelmet}};
     const std::optional<ClassMap> moved{makeClassMap(shuffled, quiet)};
-    check.expect(moved && moved->person == 0 && moved->noVest == 1 && moved->noHelmet == 3,
+    check.expect(moved && moved->person == 0 && moved->noVest == std::vector<int>{1} &&
+                     moved->noHelmet == std::vector<int>{3},
                  "the roles follow the position, not a fixed order");
     const std::optional<ClassMap> longest{
         makeClassMap({{std::string(maxClassNameChars, 'x'), ClassRole::Person},
@@ -79,9 +88,9 @@ void checkRefused(Check& check, const Logger& quiet) {
     std::vector<ClassSpec> noVest{fiveClasses()};
     noVest[2].role = ClassRole::None;
     check.expect(!makeClassMap(noVest, quiet), "no no_vest role");
-    std::vector<ClassSpec> twice{fiveClasses()};
-    twice[3].role = ClassRole::NoVest;
-    check.expect(!makeClassMap(twice, quiet), "a role given to two classes");
+    std::vector<ClassSpec> twoPersons{fiveClasses()};
+    twoPersons[3].role = ClassRole::Person;
+    check.expect(!makeClassMap(twoPersons, quiet), "person given to two classes");
     std::vector<ClassSpec> empty{fiveClasses()};
     empty[0].name.clear();
     check.expect(!makeClassMap(empty, quiet), "an empty name");

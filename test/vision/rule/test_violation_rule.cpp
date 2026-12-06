@@ -16,6 +16,7 @@ constexpr int noHelmetClass{1};
 constexpr int noVestClass{2};
 constexpr int helmetClass{0};
 constexpr int vestClass{3};
+constexpr int regularHatClass{4};
 constexpr float strong{0.9F};
 constexpr float weak{0.2F};
 constexpr float boxHalfSide{20.0F};
@@ -134,9 +135,27 @@ void checkSelect(Check& check) {
 }
 
 // How many reports the boxes give on one person in a hold time.
-std::size_t reportsOf(const Logger& log, const std::vector<Detection>& boxes) {
-    ViolationRule rule{makeRule(log)};
+std::size_t reportsOf(const Logger& log, const std::vector<Detection>& boxes,
+                      const ViolationConfig& config = {}) {
+    ViolationRule rule{makeRule(log, config)};
     return runFrames(rule, {person(firstPerson)}, boxes, holdFrames).size();
+}
+
+// Two classes with the role no_helmet (NoHelmet and RegularHat): either one is a violation.
+void checkSharedRole(Check& check, const Logger& log) {
+    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}) == 0,
+                 "RegularHat without a role is not a violation");
+    ViolationConfig hat;
+    hat.noHelmetClasses = {noHelmetClass, regularHatClass};
+    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}, hat) == 1,
+                 "RegularHat as no_helmet is a violation");
+    check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY)}, hat) == 1,
+                 "NoHelmet still is");
+    ViolationRule rule{makeRule(log, hat)};
+    const std::vector<ViolationEvent> reported{
+        runFrames(rule, {person(firstPerson)}, {boxAt(regularHatClass, headX, headY)}, holdFrames)};
+    check.expect(reported.size() == 1 && reported.front().noHelmet && !reported.front().noVest,
+                 "RegularHat is reported as no helmet");
 }
 
 void checkAttach(Check& check, const Logger& log) {
@@ -342,8 +361,17 @@ void checkCapacity(Check& check, const Logger& log) {
 
 void checkConfig(Check& check, const Logger& log) {
     ViolationConfig bad;
-    bad.noVestClass = bad.noHelmetClass;
-    check.expect(!ViolationRule::create(bad, log), "equal classes refused");
+    bad.noVestClasses = bad.noHelmetClasses;
+    check.expect(!ViolationRule::create(bad, log), "a class in two roles refused");
+    bad = ViolationConfig{};
+    bad.noHelmetClasses.clear();
+    check.expect(!ViolationRule::create(bad, log), "no no_helmet class refused");
+    bad = ViolationConfig{};
+    bad.noVestClasses = {noVestClass, personClass};
+    check.expect(!ViolationRule::create(bad, log), "Person as no_vest refused");
+    bad = ViolationConfig{};
+    bad.noHelmetClasses = {noHelmetClass, -1};
+    check.expect(!ViolationRule::create(bad, log), "a negative class refused");
     bad = ViolationConfig{};
     bad.holdSeconds = 0.0;
     check.expect(!ViolationRule::create(bad, log), "zero hold refused");
@@ -361,6 +389,7 @@ int main() {
     Check check{log};
     checkSelect(check);
     checkAttach(check, log);
+    checkSharedRole(check, log);
     checkChoice(check, log);
     checkTiming(check, log);
     checkViolating(check, log);

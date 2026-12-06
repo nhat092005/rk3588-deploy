@@ -33,7 +33,12 @@ bool sameStyle(const BoxStyle& first, const BoxStyle& second) noexcept {
 }
 } // namespace
 
-std::vector<BoxStyle> classStylesFor(std::size_t count, int person, int noHelmet, int noVest) {
+std::vector<BoxStyle> classStylesFor(std::size_t count, int person,
+                                     const std::vector<int>& noHelmet,
+                                     const std::vector<int>& noVest) {
+    const auto listed{[](const std::vector<int>& classes, int classId) {
+        return std::find(classes.begin(), classes.end(), classId) != classes.end();
+    }};
     std::vector<BoxStyle> styles;
     styles.reserve(count);
     std::size_t plain{0};
@@ -42,9 +47,9 @@ std::vector<BoxStyle> classStylesFor(std::size_t count, int person, int noHelmet
         const auto classId{static_cast<int>(index)};
         if (classId == person) {
             color = personColor;
-        } else if (classId == noHelmet) {
+        } else if (listed(noHelmet, classId)) {
             color = noHelmetColor;
-        } else if (classId == noVest) {
+        } else if (listed(noVest, classId)) {
             color = noVestColor;
         } else if (plain < plainColors.size()) {
             color = plainColors[plain++];

@@ -29,12 +29,14 @@ constexpr std::size_t maxClasses{64};
  */
 constexpr std::size_t maxClassNameChars{10};
 
-/** @brief The class list after the checks: names by index and the index of each role. */
+/** @brief The class list after the checks: names by index and the indices of each role. Person
+ *         is one class (the tracker follows it); no_helmet and no_vest may be several, such as
+ *         NoHelmet and RegularHat that both mean a head without a helmet. */
 struct ClassMap {
     std::vector<std::string> names;
     int person{-1};
-    int noHelmet{-1};
-    int noVest{-1};
+    std::vector<int> noHelmet;
+    std::vector<int> noVest;
 };
 
 /**
@@ -59,7 +61,8 @@ ClassMap defaultClassMap();
  * @param log Receives the reason of a refusal.
  * @return The map, or empty when the list is empty or longer than maxClasses, a name is empty,
  *         longer than maxClassNameChars or has a character other than a letter, a digit, `_` or
- *         `-`, or one of the roles person, no_helmet and no_vest is missing or given twice.
+ *         `-`, one of the roles person, no_helmet and no_vest is missing, or person is given to
+ *         more than one class.
  */
 std::optional<ClassMap> makeClassMap(const std::vector<ClassSpec>& specs, const Logger& log);
 
