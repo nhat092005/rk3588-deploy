@@ -3,7 +3,7 @@
 #include "json_writer.h"
 
 namespace {
-constexpr int schemaVersion{2};
+constexpr int schemaVersion{3};
 
 void writeFreq(JsonWriter& json, const FreqState& state) {
     json.beginObject();

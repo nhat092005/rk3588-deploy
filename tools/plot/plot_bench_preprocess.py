@@ -40,8 +40,16 @@ from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter, NullFormatter
 
 METHODS = ("cv1", "cv8", "R2", "R30", "R31", "Ra")
-SCHEMAS = (1, 2)
-FOUR_K = (3840, 2160)
+SCHEMAS = (1, 2, 3)
+# Schemas 1 and 2: 16:9 frames into a square letterboxed output (key
+# "target", one side). Schema 3: 4:3 frames into a 4:3 output, no
+# padding (keys "target_width" and "target_height").
+SQUARE_SCHEMAS = (1, 2)
+# The point of the --diff table: the frame of the app into its model.
+DIFF_POINT = {
+    "square": ((3840, 2160), (640, 640)),
+    "4:3": ((2304, 1728), (768, 576)),
+}
 LOG_SPAN = 10
 FPS_MAX_LABEL = "max"
 EXIT_USAGE = 2
@@ -75,7 +83,7 @@ STYLES = {
     },
 }
 ZORDER = {"cv1": 3, "cv8": 3, "R2": 4, "R30": 7, "R31": 6, "Ra": 5}
-LEGEND_NOTE = (
+SQUARE_NOTE = (
     "Every method turns one NV12 frame (BT.601 full range) into the square"
     " model input: NV12 to RGB, scale to fit keeping the aspect ratio,"
     " rotate by 180 degrees, place in a square padded with the value 114."
@@ -84,6 +92,16 @@ LEGEND_NOTE = (
     " R2, R30, R31 and Ra use the RGA (two calls: colour conversion, then"
     " scale and rotate): R2 is RGA2, R30 and R31 are RGA3 core 0 and core"
     " 1, Ra leaves the choice of core to the kernel."
+)
+RATIO_NOTE = (
+    "Every method turns one NV12 frame (BT.601 full range) into the model"
+    " input of the same proportions: rotate by 180 degrees, scale, NV12 to"
+    " RGB, no padding. cv1 and cv8 do it on the CPU with OpenCV (a"
+    " one-pass colour conversion, bilinear cv::resize, cv::rotate) on 1"
+    " and 8 threads. R2, R30, R31 and Ra use the RGA (two calls, as the"
+    " application: scale and rotate in NV12, then the colour conversion at"
+    " the model size): R2 is RGA2, R30 and R31 are RGA3 core 0 and core 1,"
+    " Ra leaves the choice of core to the kernel."
 )
 MARK_NOTE = (
     "A cross at the bottom marks a size the RGA driver rejected, a plus a"
@@ -132,7 +150,7 @@ def load(path: Path) -> dict:
     with path.open(encoding="utf-8") as file:
         doc = json.load(file)
     if doc.get("stage") != "preprocess" or doc.get("schema") not in SCHEMAS:
-        message = f"{path}: not a bench_preprocess JSON of schema 1 or 2"
+        message = f"{path}: not a bench_preprocess JSON of schema 1 to 3"
         raise ValueError(message)
     return doc
 
@@ -148,20 +166,45 @@ def cells(doc: dict, label: str, key: str) -> list[Cell]:
     return out
 
 
+def square(doc: dict) -> bool:
+    """Return whether the run is of the square letterbox (1, 2)."""
+    return doc["schema"] in SQUARE_SCHEMAS
+
+
+def target_of(point: dict) -> tuple[int, int]:
+    """Return the output width and height of a point, of any schema."""
+    if "target" in point:
+        return point["target"], point["target"]
+    return point["target_width"], point["target_height"]
+
+
+def size_text(size: tuple[int, int]) -> str:
+    """Return a size as WxH."""
+    return f"{size[0]}x{size[1]}"
+
+
 def source_axis(doc: dict) -> Axis:
-    """Return the x axis of the source sweep (16:9 frames, by width)."""
+    """Return the x axis of the source sweep (by width)."""
     points = doc["points"]
+    ratio = "16:9" if square(doc) else "4:3"
     return Axis(
         [str(p["source_width"]) for p in points],
         [f"{p['source_width']}x{p['source_height']}" for p in points],
-        "Source width (px, 16:9)",
+        f"Source width (px, {ratio})",
     )
 
 
 def output_axis(doc: dict) -> Axis:
     """Return the x axis of the output sweep."""
-    labels = [str(p["target"]) for p in doc["points"]]
-    return Axis(labels, labels, "Output size (px, square)")
+    points = doc["points"]
+    if square(doc):
+        labels = [str(p["target"]) for p in points]
+        return Axis(labels, labels, "Output size (px, square)")
+    return Axis(
+        [str(target_of(p)[0]) for p in points],
+        [size_text(target_of(p)) for p in points],
+        "Output width (px, 4:3)",
+    )
 
 
 def fps_axis(doc: dict) -> Axis:
@@ -370,21 +413,24 @@ def npu_table(rest: dict, npu: dict) -> str:
 
 
 def diff_table(docs: list[Path]) -> str:
-    """Return the pixel difference to cv1 per pattern, at 4K."""
+    """Return the pixel difference to cv1 per pattern."""
     rows = []
+    used: set[str] = set()
     for path in docs:
         doc = load(path)
+        source, target = DIFF_POINT["square" if square(doc) else "4:3"]
         point = next(
             (
                 p
                 for p in doc["points"]
-                if (p["source_width"], p["source_height"]) == FOUR_K
-                and p["target"] == 640
+                if (p["source_width"], p["source_height"]) == source
+                and target_of(p) == target
             ),
             None,
         )
         if point is None:
             continue
+        used.add(f"{size_text(source)} into {size_text(target)}")
         row = [doc["pattern"]]
         for method in METHODS:
             found = next(m for m in point["methods"] if m["label"] == method)
@@ -398,8 +444,8 @@ def diff_table(docs: list[Path]) -> str:
         rows.append(row)
     header = ["pattern", *METHODS]
     note = (
-        "Pixel difference to cv1 at 3840x2160 into 640x640: mean / largest"
-        " / share of values that differ by more than 16.\n\n"
+        f"Pixel difference to cv1 at {', '.join(sorted(used)) or '-'}:"
+        " mean / largest / share of values that differ by more than 16.\n\n"
     )
     return note + md_table(header, rows)
 
@@ -430,13 +476,14 @@ def draw_figures(
         sections.append(f"## {figure.title}\n\n{values_table(axis, data)}")
         statuses |= {c.status for s in data.values() for c in s}
         captions.append(
-            f"**{figure.stem}**: {figure.caption} {note(statuses)}\n"
+            f"**{figure.stem}**: {figure.caption} {note(doc, statuses)}\n"
         )
 
 
-def note(statuses: set[str]) -> str:
+def note(doc: dict, statuses: set[str]) -> str:
     """Return the caption note on the methods and any crosses."""
-    return LEGEND_NOTE + (f" {MARK_NOTE}" if statuses - {"ok"} else "")
+    methods = SQUARE_NOTE if square(doc) else RATIO_NOTE
+    return methods + (f" {MARK_NOTE}" if statuses - {"ok"} else "")
 
 
 def sweep_figures(
@@ -488,6 +535,20 @@ def fps_figures(doc: dict) -> tuple[Figure, ...]:
     )
 
 
+def source_where(doc: dict) -> str:
+    """Return what the source sweep varies, for its captions."""
+    ratio = "16:9" if square(doc) else "4:3"
+    target = size_text(target_of(doc["points"][0]))
+    return f"source frame size ({ratio}, output {target})"
+
+
+def output_where(doc: dict) -> str:
+    """Return what the output sweep varies, for its captions."""
+    first = doc["points"][0]
+    source = size_text((first["source_width"], first["source_height"]))
+    return f"output size (source {source})"
+
+
 def parse_args() -> argparse.Namespace:
     """Return the command line arguments."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -523,7 +584,7 @@ def main() -> int:
                 "CPU time per frame by source size",
             ),
             ("fig1_latency_source", "fig2_cpu_source"),
-            "source frame size (16:9, output 640x640)",
+            source_where(doc),
         )
         draw_figures(args.out, doc, source_axis(doc), figures, report)
     if args.output:
@@ -536,7 +597,7 @@ def main() -> int:
                 "CPU time per frame by output size",
             ),
             ("fig6_latency_output", "fig7_cpu_output"),
-            "output size (source 3840x2160)",
+            output_where(doc),
         )
         draw_figures(args.out, doc, output_axis(doc), figures, report)
     if args.fps_npu:
