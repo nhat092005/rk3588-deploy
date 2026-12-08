@@ -17,7 +17,8 @@ constexpr int noFence{-1};
 constexpr std::size_t bitsPerByte{8};
 constexpr std::size_t bytesPerKilobit{125}; // 1000 bits / 8
 // Boxes that one frame can draw: every detection and every track.
-constexpr std::size_t boxCapacity{maxDetections + defaultTrackCapacity};
+// The detections of the classes without a role, and per track its box, its head and its body.
+constexpr std::size_t boxCapacity{maxDetections + (3 * defaultTrackCapacity)};
 
 double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -76,13 +77,13 @@ std::optional<VideoEncoder> makeEncoder(const AppOptions& options, const CameraF
 } // namespace
 
 struct BranchState {
-    BranchState(float confidence, int person, Logger logger, const RgaSnapshot& copier,
-                FrameSlot target, std::optional<RgaSnapshot> imageCopier, RgaOverlay outlines,
-                RgaLabels texts, std::optional<VideoEncoder> videoEncoder,
+    BranchState(float confidence, int person, std::vector<bool> rawClasses, Logger logger,
+                const RgaSnapshot& copier, FrameSlot target, std::optional<RgaSnapshot> imageCopier,
+                RgaOverlay outlines, RgaLabels texts, std::optional<VideoEncoder> videoEncoder,
                 std::vector<PacketQueue*> packetQueues, std::unique_ptr<EvidenceHub> shared)
-        : minConfidence{confidence}, personClass{person}, log{logger}, snapshot{copier},
-          slot{std::move(target)}, evidenceCopy{imageCopier}, overlay{std::move(outlines)},
-          labels{std::move(texts)}, encoder{std::move(videoEncoder)},
+        : minConfidence{confidence}, personClass{person}, drawnRaw{std::move(rawClasses)},
+          log{logger}, snapshot{copier}, slot{std::move(target)}, evidenceCopy{imageCopier},
+          overlay{std::move(outlines)}, labels{std::move(texts)}, encoder{std::move(videoEncoder)},
           queues{std::move(packetQueues)}, evidence{std::move(shared)} {
         boxes.reserve(boxCapacity);
     }
@@ -104,6 +105,9 @@ struct BranchState {
     float minConfidence;
     // Class index of Person: its boxes come from the tracks, not from the detections.
     int personClass;
+    // By class index: drawn from the detections, a class without a role. The others are the
+    // Person tracks and the parts that PartState shows on them.
+    std::vector<bool> drawnRaw;
     Logger log;
     RgaSnapshot snapshot;
     FrameSlot slot;
@@ -156,23 +160,36 @@ bool BranchState::encodeVideo(double seconds, BranchTimes& times) {
     return true;
 }
 
-// The boxes of the frame: every detection above the confidence except Person, and the Person
-// tracks with their identifiers.
+// The boxes of the frame: the Person tracks with their identifiers, the head and the body shown
+// on each (PartState), and the detections above the confidence of the classes without a role.
 void BranchState::buildBoxes(const FrameData& data) {
     boxes.clear();
     for (const Detection& detection : data.detections) {
-        if (detection.classId == personClass || detection.confidence < minConfidence) {
+        const bool raw{detection.classId >= 0 &&
+                       static_cast<std::size_t>(detection.classId) < drawnRaw.size() &&
+                       drawnRaw[static_cast<std::size_t>(detection.classId)]};
+        if (!raw || detection.confidence < minConfidence) {
             continue;
         }
         boxes.push_back(
             OverlayBox{PixelBox{detection.left, detection.top, detection.right, detection.bottom},
                        detection.classId, false, detection.confidence, -1});
     }
-    for (const TrackedObject& track : data.tracks) {
+    for (std::size_t index{0}; index < data.tracks.size(); ++index) {
+        const TrackedObject& track{data.tracks[index]};
         const bool violator{std::find(data.violators.begin(), data.violators.end(), track.id) !=
                             data.violators.end()};
         boxes.push_back(OverlayBox{PixelBox{track.left, track.top, track.right, track.bottom},
                                    personClass, violator, track.score, track.id});
+        if (index >= data.parts.size()) {
+            continue;
+        }
+        for (const ShownPart& part : {data.parts[index].head, data.parts[index].body}) {
+            if (part.shown()) {
+                boxes.push_back(OverlayBox{PixelBox{part.left, part.top, part.right, part.bottom},
+                                           part.classId, false, part.score, -1});
+            }
+        }
     }
 }
 
@@ -348,10 +365,18 @@ std::optional<OutputBranch> OutputBranch::create(const AppOptions& options,
             return std::nullopt;
         }
     }
-    auto state{std::make_unique<BranchState>(options.minConfidence, classes.person, log, *snapshot,
-                                             std::move(*slot), imageCopier, std::move(*overlay),
-                                             std::move(*labels), std::move(encoder),
-                                             std::move(queues), std::move(hub))};
+    std::vector<bool> rawClasses(classes.names.size(), true);
+    for (const std::vector<int>* role :
+         {&classes.helmet, &classes.noHelmet, &classes.vest, &classes.noVest}) {
+        for (const int classId : *role) {
+            rawClasses[static_cast<std::size_t>(classId)] = false;
+        }
+    }
+    rawClasses[static_cast<std::size_t>(classes.person)] = false;
+    auto state{std::make_unique<BranchState>(
+        options.minConfidence, classes.person, std::move(rawClasses), log, *snapshot,
+        std::move(*slot), imageCopier, std::move(*overlay), std::move(*labels), std::move(encoder),
+        std::move(queues), std::move(hub))};
     return std::optional<OutputBranch>{OutputBranch{std::move(state)}};
 }
 

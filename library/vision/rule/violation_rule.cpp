@@ -2,62 +2,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <initializer_list>
 #include <optional>
 #include <vector>
 
 namespace {
-constexpr float half{0.5F};
-constexpr float noFraction{-1.0F};
-
-// The Person that a violation box is attached to, with the numbers that chose it.
-struct Candidate {
-    int index{-1};
-    float fraction{noFraction};
-    float area{0.0F};
-};
-
-bool centreInside(const Detection& box, const TrackedObject& person) {
-    const float centreX{(box.left + box.right) * half};
-    const float centreY{(box.top + box.bottom) * half};
-    return centreX >= person.left && centreX <= person.right && centreY >= person.top &&
-           centreY <= person.bottom;
-}
-
-// Share of the box that lies inside the person box.
-float insideFraction(const Detection& box, const TrackedObject& person) {
-    const float width{std::min(box.right, person.right) - std::max(box.left, person.left)};
-    const float height{std::min(box.bottom, person.bottom) - std::max(box.top, person.top)};
-    const float own{(box.right - box.left) * (box.bottom - box.top)};
-    if (width <= 0.0F || height <= 0.0F || own <= 0.0F) {
-        return 0.0F;
-    }
-    return width * height / own;
-}
-
-// Largest share of the box first, then the smaller person box, then the earlier one.
-bool better(const Candidate& challenger, const Candidate& best) {
-    if (challenger.fraction != best.fraction) {
-        return challenger.fraction > best.fraction;
-    }
-    return challenger.area < best.area;
-}
-
-int attachTo(const Detection& box, const std::vector<TrackedObject>& persons, std::size_t count) {
-    Candidate best;
-    for (std::size_t index = 0; index < count; ++index) {
-        const TrackedObject& person{persons[index]};
-        if (!centreInside(box, person)) {
-            continue;
-        }
-        const Candidate challenger{static_cast<int>(index), insideFraction(box, person),
-                                   (person.right - person.left) * (person.bottom - person.top)};
-        if (better(challenger, best)) {
-            best = challenger;
-        }
-    }
-    return best.index;
-}
-
 bool contains(const std::vector<int>& classes, int classId) noexcept {
     return std::find(classes.begin(), classes.end(), classId) != classes.end();
 }
@@ -77,8 +26,8 @@ bool classesValid(const ViolationConfig& config) {
 }
 
 bool configValid(const ViolationConfig& config) {
-    return classesValid(config) && config.minConfidence >= 0.0F && config.minConfidence <= 1.0F &&
-           config.holdSeconds > 0.0 && config.gapSeconds >= 0.0 && config.capacity > 0;
+    return classesValid(config) && config.holdSeconds > 0.0 && config.gapSeconds >= 0.0 &&
+           config.capacity > 0;
 }
 } // namespace
 
@@ -94,7 +43,6 @@ void selectClass(const std::vector<Detection>& all, int classId,
 
 ViolationRule::ViolationRule(const ViolationConfig& config, const Logger& logger)
     : settings{config}, log{logger} {
-    attached.reserve(config.capacity);
     episodes.reserve(config.capacity);
     events.reserve(config.capacity);
 }
@@ -104,9 +52,8 @@ std::optional<ViolationRule> ViolationRule::create(const ViolationConfig& config
     if (!configValid(config)) {
         log.error("bad violation config: person class ", config.personClass, ", ",
                   config.noHelmetClasses.size(), " no_helmet and ", config.noVestClasses.size(),
-                  " no_vest classes (each at least one, none negative or shared), confidence ",
-                  config.minConfidence, " hold ", config.holdSeconds, " gap ", config.gapSeconds,
-                  " capacity ", config.capacity);
+                  " no_vest classes (each at least one, none negative or shared), hold ",
+                  config.holdSeconds, " gap ", config.gapSeconds, " capacity ", config.capacity);
         return std::nullopt;
     }
     return ViolationRule{config, log};
@@ -119,22 +66,15 @@ void ViolationRule::countOverflow(std::size_t dropped) noexcept {
     overflow += dropped;
 }
 
-void ViolationRule::attachBoxes(const std::vector<TrackedObject>& persons, std::size_t count,
-                                const std::vector<Detection>& detections) noexcept {
-    attached.assign(count, Attached{});
-    for (const Detection& box : detections) {
-        const bool helmet{contains(settings.noHelmetClasses, box.classId)};
-        const bool vest{contains(settings.noVestClasses, box.classId)};
-        if ((!helmet && !vest) || box.confidence < settings.minConfidence) {
-            continue;
-        }
-        const int index{attachTo(box, persons, count)};
-        if (index >= 0) {
-            Attached& boxes{attached[static_cast<std::size_t>(index)]};
-            boxes.noHelmet = boxes.noHelmet || helmet;
-            boxes.noVest = boxes.noVest || vest;
+ViolationRule::Attached ViolationRule::violatingParts(const PersonParts& parts) const noexcept {
+    Attached found;
+    for (const ShownPart& part : {parts.head, parts.body}) {
+        if (part.shown()) {
+            found.noHelmet = found.noHelmet || contains(settings.noHelmetClasses, part.classId);
+            found.noVest = found.noVest || contains(settings.noVestClasses, part.classId);
         }
     }
+    return found;
 }
 
 void ViolationRule::advance(double seconds, const TrackedObject& person,
@@ -177,7 +117,7 @@ void ViolationRule::dropEnded(double seconds) noexcept {
 
 const std::vector<ViolationEvent>&
 ViolationRule::update(double seconds, const std::vector<TrackedObject>& persons,
-                      const std::vector<Detection>& detections) noexcept {
+                      const std::vector<PersonParts>& parts) noexcept {
     events.clear();
     // First, so that an ended violation does not hold a slot that this frame needs.
     dropEnded(seconds);
@@ -185,10 +125,10 @@ ViolationRule::update(double seconds, const std::vector<TrackedObject>& persons,
     if (persons.size() > count) {
         countOverflow(persons.size() - count);
     }
-    attachBoxes(persons, count, detections);
-    for (std::size_t index = 0; index < count; ++index) {
-        if (attached[index].noHelmet || attached[index].noVest) {
-            advance(seconds, persons[index], attached[index]);
+    for (std::size_t index = 0; index < count && index < parts.size(); ++index) {
+        const Attached shown{violatingParts(parts[index])};
+        if (shown.noHelmet || shown.noVest) {
+            advance(seconds, persons[index], shown);
         }
     }
     return events;
@@ -200,6 +140,11 @@ void ViolationRule::reset() noexcept {
                       [](const Episode& episode) { return episode.resendAsked; }));
     episodes.clear();
     events.clear();
+}
+
+bool ViolationRule::showsViolation(const PersonParts& parts) const noexcept {
+    const Attached shown{violatingParts(parts)};
+    return shown.noHelmet || shown.noVest;
 }
 
 bool ViolationRule::isViolating(int trackId) const noexcept {

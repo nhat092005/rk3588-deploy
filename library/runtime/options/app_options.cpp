@@ -370,7 +370,7 @@ constexpr std::array<Flag, 35> flags{{
      "rule.hold_seconds"},
     {"--gap-seconds", setGapSeconds, "seconds of break that do not end a violation",
      JsonKind::Number, "rule.gap_seconds"},
-    {"--min-confidence", setMinConfidence, "lowest confidence of a NoHelmet or NoVest box, 0 to 1",
+    {"--min-confidence", setMinConfidence, "lowest confidence of a head or body box, 0 to 1",
      JsonKind::Number, "rule.min_confidence"},
     {"--video-kbps", setVideoKbps, "video bitrate in kilobits per second", JsonKind::Number,
      "output.video_kbps"},
@@ -538,7 +538,8 @@ bool addClassEntry(const JsonEntry& entry, const std::string& path, std::vector<
         }
         const std::optional<ClassRole> role{parseClassRole(entry.value)};
         if (!role) {
-            log.error(path, ": ", entry.group, ".role must be person, no_helmet or no_vest, not ",
+            log.error(path, ": ", entry.group,
+                      ".role must be person, helmet, no_helmet, vest or no_vest, not ",
                       entry.value);
             return false;
         }

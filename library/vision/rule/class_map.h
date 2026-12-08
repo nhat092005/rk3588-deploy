@@ -11,9 +11,11 @@
 #include "logger.h"
 
 /**
- * @brief What a class means to the violation rule. A class with no role is only drawn.
+ * @brief What a class means. Person is tracked; Helmet and NoHelmet classes are the head of a
+ * person, Vest and NoVest classes the body (PartState); NoHelmet and NoVest are violations. A class
+ *        with no role is drawn as the model gives it.
  */
-enum class ClassRole : std::uint8_t { None, Person, NoHelmet, NoVest };
+enum class ClassRole : std::uint8_t { None, Person, Helmet, NoHelmet, Vest, NoVest };
 
 /** @brief One class of the model, in the order of the model output (the position is the index). */
 struct ClassSpec {
@@ -30,26 +32,28 @@ constexpr std::size_t maxClasses{64};
 constexpr std::size_t maxClassNameChars{10};
 
 /** @brief The class list after the checks: names by index and the indices of each role. Person
- *         is one class (the tracker follows it); no_helmet and no_vest may be several, such as
- *         NoHelmet and RegularHat that both mean a head without a helmet. */
+ *         is one class (the tracker follows it); the others may be several, such as NoHelmet and
+ *         RegularHat that both mean a head without a helmet. */
 struct ClassMap {
     std::vector<std::string> names;
     int person{-1};
+    std::vector<int> helmet;
     std::vector<int> noHelmet;
+    std::vector<int> vest;
     std::vector<int> noVest;
 };
 
 /**
  * @brief The role named in a config file.
- * @param text `person`, `no_helmet` or `no_vest`.
+ * @param text `person`, `helmet`, `no_helmet`, `vest` or `no_vest`.
  * @return The role, or empty for any other text.
  */
 std::optional<ClassRole> parseClassRole(std::string_view text);
 
 /**
- * @brief The classes of this project's 6-class model: Helmet, NoHelmet (no_helmet), NoVest
- *        (no_vest), Vest, RegularHat (no_helmet: a cap is not a helmet), Person (person). Used when
- *        the config gives no classes.
+ * @brief The classes of this project's 6-class model: Helmet (helmet), NoHelmet (no_helmet), NoVest
+ *        (no_vest), Vest (vest), RegularHat (no_helmet: a cap is not a helmet), Person (person).
+ *        Used when the config gives no classes.
  */
 std::vector<ClassSpec> defaultClassSpecs();
 
@@ -62,8 +66,8 @@ ClassMap defaultClassMap();
  * @param log Receives the reason of a refusal.
  * @return The map, or empty when the list is empty or longer than maxClasses, a name is empty,
  *         longer than maxClassNameChars or has a character other than a letter, a digit, `_` or
- *         `-`, one of the roles person, no_helmet and no_vest is missing, or person is given to
- *         more than one class.
+ *         `-`, one of the roles person, helmet, no_helmet, vest and no_vest is missing, or person
+ *         is given to more than one class.
  */
 std::optional<ClassMap> makeClassMap(const std::vector<ClassSpec>& specs, const Logger& log);
 

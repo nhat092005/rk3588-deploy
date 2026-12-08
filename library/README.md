@@ -33,7 +33,7 @@
 |---|---|
 | `postproc` | YOLO output to detections |
 | `tracker` | ByteTrack, port of Ultralytics (AGPL-3.0) with lapjv of lap (BSD-2-Clause) |
-| `rule` | Violation: NoHelmet or NoVest on a tracked Person for a hold time |
+| `rule` | `ClassMap` (class roles), `PartState` (head and body of each tracked Person, steadied over time), violation: a NoHelmet or NoVest part shown on a Person for a hold time |
 
 ## `storage`: what goes to disk, within limits
 

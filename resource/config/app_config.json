@@ -15,10 +15,10 @@
   },
   "model": "resource/rknn/anc1-slim-768x576-rk3588.rknn",
   "classes": [
-    {"name": "Helmet"},
+    {"name": "Helmet", "role": "helmet"},
     {"name": "NoHelmet", "role": "no_helmet"},
     {"name": "NoVest", "role": "no_vest"},
-    {"name": "Vest"},
+    {"name": "Vest", "role": "vest"},
     {"name": "RegularHat", "role": "no_helmet"},
     {"name": "Person", "role": "person"}
   ],

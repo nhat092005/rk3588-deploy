@@ -125,8 +125,8 @@ void checkDefaults(Check& check) {
     check.expect(options.jpegQuality == defaultJpegQuality, "default quality");
     check.expect(near(options.holdSeconds, defaultHoldSeconds), "default hold");
     check.expect(near(options.gapSeconds, defaultGapSeconds), "default gap");
-    check.expect(options.minConfidence > defaultViolationConfidence - confidenceTolerance &&
-                     options.minConfidence < defaultViolationConfidence + confidenceTolerance,
+    check.expect(options.minConfidence > defaultPartConfidence - confidenceTolerance &&
+                     options.minConfidence < defaultPartConfidence + confidenceTolerance,
                  "default confidence");
     check.expect(near(options.clipPreSeconds, defaultClipPreSeconds) &&
                      near(options.clipPostSeconds, defaultClipPostSeconds),
@@ -774,20 +774,29 @@ void checkConfigClasses(Check& check, const fs::path& root) {
                  "without classes the 6 classes of the project are used");
 
     writeDefaultConfig(root, R"({"model": "m", "classes": [
-        {"name": "Helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
-        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest"},
+        {"name": "Helmet", "role": "helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
         {"name": "RegularHat"}, {"name": "Person", "role": "person"}]})");
     const ParseResult six{parseInSized(base, {})};
     check.expect(six.status == ParseStatus::Run && six.options.classes.names.size() == 6 &&
                      six.options.classes.names[0] == "Helmet" &&
                      six.options.classes.names[5] == "Person" && six.options.classes.person == 5 &&
+                     six.options.classes.helmet == std::vector<int>{0} &&
                      six.options.classes.noHelmet == std::vector<int>{1} &&
+                     six.options.classes.vest == std::vector<int>{3} &&
                      six.options.classes.noVest == std::vector<int>{2},
                  "classes: the 6 classes with their roles");
 
+    writeDefaultConfig(root, R"({"model": "m", "classes": [
+        {"name": "Helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
+        {"name": "Person", "role": "person"}]})");
+    check.expect(parseInSized(base, {}).status == ParseStatus::Invalid,
+                 "classes: a list without the helmet role is refused");
+
     writeDefaultConfig(root, R"({"classes": [
-        {"name": "Helmet"}, {"role": "no_helmet", "name": "NoHelmet"},
-        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest"},
+        {"name": "Helmet", "role": "helmet"}, {"role": "no_helmet", "name": "NoHelmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
         {"name": "Person", "role": "person"}], "model": "m", "run": {"max_frames": 9}})");
     const ParseResult five{parseInSized(base, {})};
     check.expect(five.status == ParseStatus::Run && five.options.classes.names.size() == 5 &&
@@ -798,7 +807,8 @@ void checkConfigClasses(Check& check, const fs::path& root) {
 
     writeDefaultConfig(root, R"({"model": "m", "classes": [
         {"name": "Person", "role": "person"}, {"name": "NoVest", "role": "no_vest"},
-        {"name": "NoHelmet", "role": "no_helmet"}]})");
+        {"name": "NoHelmet", "role": "no_helmet"}, {"name": "Vest", "role": "vest"},
+        {"name": "Helmet", "role": "helmet"}]})");
     const ParseResult moved{parseInSized(base, {})};
     check.expect(moved.status == ParseStatus::Run && moved.options.classes.person == 0 &&
                      moved.options.classes.noVest == std::vector<int>{1} &&

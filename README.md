@@ -132,8 +132,8 @@ Two outputs save the finished H.265 video at the frame size: the archive of the 
 ## Pipeline
 
 ```
-camera -> preprocess (RGA) -> NPU -> tracker -> rule -> draw -> H.265
-                                                   \-> JPEG + clip (violation)
+camera -> preprocess (RGA) -> NPU -> tracker -> parts -> rule -> draw -> H.265
+                                                           \-> JPEG + clip (violation)
 ```
 
 One chain, logged at start: `sensor 4224x3136 -> crop 4160x3120+32+8 -> camera 2304x1728 -> NPU 768x576 (x3.00)`.
@@ -149,12 +149,14 @@ One chain, logged at start: `sensor 4224x3136 -> crop 4160x3120+32+8 -> camera 2
 - The model must have a split head: six outputs, box `{1,4,H/s,W/s}` (reg_max 1) and class logits `{1,nc,H/s,W/s}` for the strides 8, 16, 32, decoded on the CPU. A one-output head is refused at start.
 - The model file is `resource/rknn/anc1-slim-768x576-rk3588.rknn` (ANC1_Slim 768x576, not in git).
 
+Per tracked person, `PartState` keeps one head and one body: the box of the highest confidence attached to the person in each frame, a vote per class (time constant 0.33 s, a new class needs 0.1 more than the shown one), the box relative to the person (time constant 0.1 s), shown 0.2 s after its last box. One wrong frame does not change the class; a lasting change shows after about 0.3 s. The rule and the drawing both read it. A person is drawn as a violator (yellow) while the violation is reported and a violating part is shown; the rule keeps the violation open 0.5 s (`rule.gap_seconds`) after its last part, so a short loss of the part does not report it twice. Values in `part_state.h`, study in `tmp/01_research/2026-12-07_layer2-state` of the meta-repo.
+
 A full queue drops the frame and counts it. It never blocks the producer.
 
 | Thread | Work |
 |---|---|
 | camera | V4L2 dequeue, RGA preprocess (scale and rotate in NV12 to the model size, then NV12 to RGB) |
-| NPU | Inference, decode, tracker, rule |
+| NPU | Inference, decode, tracker, parts, rule |
 | writer | Upright copy, outlines, labels, H.265, clip ring |
 | evidence | 2 JPEGs, `event.json`, the clip (`clip.h265` or `clip.mp4`), retention. Not started with `--violation false` |
 | archive | Segment files, only with `--archive true` |

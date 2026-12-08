@@ -101,10 +101,11 @@ struct AppOptions {
      *  count of the model must match (checked when the model is loaded). */
     ClassMap classes{defaultClassMap()};
     /** Violation rule: seconds before a violation is reported, seconds of break that do not end
-     *  it, and the lowest confidence of a NoHelmet or NoVest box. */
+     *  it, and the lowest confidence of a head or body box (Helmet, NoHelmet, Vest, NoVest...) to
+     *  be seen by PartState and drawn. */
     double holdSeconds{defaultHoldSeconds};
     double gapSeconds{defaultGapSeconds};
-    float minConfidence{defaultViolationConfidence};
+    float minConfidence{defaultPartConfidence};
     /** Seconds of video before and after a violation in its clip, at least one above 0 while the
      *  clip is on. */
     double clipPreSeconds{defaultClipPreSeconds};

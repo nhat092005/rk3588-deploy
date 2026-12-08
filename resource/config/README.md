@@ -52,7 +52,7 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `classes` | none | the 6 classes below | list of `{name, role}`, see Classes |
 | `rule.hold_seconds` | `--hold-seconds` | 1.0 | number, above 0 to 86400 |
 | `rule.gap_seconds` | `--gap-seconds` | 0.5 | number, 0 to 86400 |
-| `rule.min_confidence` | `--min-confidence` | 0.25 | number, 0 to 1 |
+| `rule.min_confidence` | `--min-confidence` | 0.25 | number, 0 to 1, lowest confidence of a head or body box (seen and drawn) |
 | `output.video_kbps` | `--video-kbps` | 20000 | number, 1 to 200000 |
 | `output.jpeg_quality` | `--jpeg-quality` | 90 | number, 1 to 99 |
 | `output.file_format` | `--file-format` | `h265` | `h265` or `mp4` |
@@ -78,26 +78,29 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 
 ## Classes
 
-`classes` lists the classes of the model in the order of its output: the position is the class index. Each one has a `name` (shown in the label) and, for three of them, a `role` that the violation rule uses. A class without a `role` is only drawn.
+`classes` lists the classes of the model in the order of its output: the position is the class index. Each one has a `name` (shown in the label) and a `role`. A class without a `role` is drawn as the model gives it, every box above `rule.min_confidence`.
 
 ```json
 "classes": [
-  {"name": "Helmet"},
+  {"name": "Helmet", "role": "helmet"},
   {"name": "NoHelmet", "role": "no_helmet"},
   {"name": "NoVest", "role": "no_vest"},
-  {"name": "Vest"},
+  {"name": "Vest", "role": "vest"},
   {"name": "RegularHat", "role": "no_helmet"},
   {"name": "Person", "role": "person"}
 ]
 ```
 
-| Role | What the rule does with it |
+| Role | What the app does with it |
 |---|---|
 | `person` | The boxes that are tracked. A violation belongs to a person |
-| `no_helmet` | A box of this class inside a person is a missing helmet |
-| `no_vest` | A box of this class inside a person is a missing vest |
+| `helmet` | The head of a person, in order |
+| `no_helmet` | The head of a person, a missing helmet |
+| `vest` | The body of a person, in order |
+| `no_vest` | The body of a person, a missing vest |
 
-- `person` is given to exactly one class (the tracker follows it). `no_helmet` and `no_vest` are given to at least one class each and may be given to several, such as NoHelmet and RegularHat that both mean a head without a helmet; a class has one role at most. A name is 1 to 10 characters: letters, digits, `_` or `-` (a label is `! #id name 100%` in 24 characters).
+- Each person shows one head and one body: the head classes (`helmet`, `no_helmet`) and the body classes (`vest`, `no_vest`) vote over time, so one wrong frame does not change what is shown (see Pipeline in the deploy README). The rule reports a person whose shown head is `no_helmet` or shown body is `no_vest` for `rule.hold_seconds`.
+- `person` is given to exactly one class (the tracker follows it). `helmet`, `no_helmet`, `vest` and `no_vest` are given to at least one class each and may be given to several, such as NoHelmet and RegularHat that both mean a head without a helmet; a class has one role at most. A missing role stops the app at start: without a `helmet` or `vest` class nothing in the head or the body would vote against a wrong NoHelmet or NoVest box. A name is 1 to 10 characters: letters, digits, `_` or `-` (a label is `! #id name 100%` in 24 characters).
 - Without `classes` the six classes above are used. A model with another class count needs its own list: the app stops at start, before it opens the camera, when the count of the model and the list differ.
 - The name of a role is not stored in the violation: `event.json` keeps `NoHelmet`, `NoVest` and `NoHelmetNoVest` whatever the names are.
 - Colours follow the roles: Person white, every `no_helmet` class red, every `no_vest` class orange. The other classes take green, teal and purple in the order of their index, gray after that.

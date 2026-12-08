@@ -1,6 +1,7 @@
-// The violation rule: which Person a NoHelmet or NoVest box is attached to, when a violation is
-// reported, and what ends it. Hand-made cases with times that are exact in binary floating point
-// (multiples of 0.25 s). Exit code 0 when everything holds.
+// The violation rule: which shown parts are a violation, when a violation is reported, and what
+// ends it. Hand-made cases with times that are exact in binary floating point (multiples of
+// 0.25 s). Which person a box belongs to is PartState's (test_part_state). Exit code 0 when
+// everything holds.
 #include <cstddef>
 #include <cstdlib>
 #include <optional>
@@ -18,44 +19,47 @@ constexpr int helmetClass{0};
 constexpr int vestClass{3};
 constexpr int regularHatClass{4};
 constexpr float strong{0.9F};
-constexpr float weak{0.2F};
-constexpr float boxHalfSide{20.0F};
 constexpr double step{0.25}; // seconds between frames
 // The values of the project: the tests run the rule as it is configured by default.
 constexpr double holdTime{defaultHoldSeconds};
 constexpr double gapTime{defaultGapSeconds};
 constexpr int holdFrames{static_cast<int>(holdTime / step)}; // frames until the report
 constexpr std::size_t smallCapacity{4};
-constexpr float bigConfidence{1.5F};
 
 // The default person: x in [100, 300], y in [100, 500].
 constexpr float personLeft{100.0F};
 constexpr float personTop{100.0F};
 constexpr float personRight{300.0F};
 constexpr float personBottom{500.0F};
-constexpr float headX{200.0F};
-constexpr float headY{150.0F};
-constexpr float chestY{300.0F};
-constexpr float outsideX{400.0F};
 
 constexpr int firstPerson{1};
 constexpr int secondPerson{2};
-constexpr int thirdPerson{3};
-constexpr int fourthPerson{4};
 constexpr int trackedPerson{7};
 
 TrackedObject person(int trackId, float left = personLeft, float right = personRight) {
     return TrackedObject{left, personTop, right, personBottom, trackId, strong, personClass, 0};
 }
 
-// A box of `classId` with the centre at (centreX, centreY), 40 by 40.
-Detection boxAt(int classId, float centreX, float centreY, float confidence = strong) {
-    return Detection{centreX - boxHalfSide,
-                     centreY - boxHalfSide,
-                     centreX + boxHalfSide,
-                     centreY + boxHalfSide,
-                     confidence,
-                     classId};
+// A shown part of `classId` (its box does not matter to the rule).
+ShownPart partOf(int classId) {
+    return ShownPart{classId, strong, 0.0F, 0.0F, 0.0F, 0.0F};
+}
+
+// A person that shows `head` and `body` (-1: nothing).
+PersonParts shows(int head, int body = -1) {
+    PersonParts parts;
+    if (head >= 0) {
+        parts.head = partOf(head);
+    }
+    if (body >= 0) {
+        parts.body = partOf(body);
+    }
+    return parts;
+}
+
+// A Detection of `classId`, for selectClass.
+Detection boxAt(int classId, float left) {
+    return Detection{left, 0.0F, left + 1.0F, 1.0F, strong, classId};
 }
 
 class Check {
@@ -87,26 +91,26 @@ ViolationRule makeRule(const Logger& log, const ViolationConfig& config = {}) {
     return std::move(*rule);
 }
 
-// The reports of frames 0 to `frames` of the same persons and boxes.
+// The reports of frames 0 to `frames` of the same persons and parts.
 std::vector<ViolationEvent> runFrames(ViolationRule& rule,
                                       const std::vector<TrackedObject>& persons,
-                                      const std::vector<Detection>& boxes, int frames) {
+                                      const std::vector<PersonParts>& parts, int frames) {
     std::vector<ViolationEvent> reported;
     for (int frame = 0; frame <= frames; ++frame) {
         const std::vector<ViolationEvent>& events{
-            rule.update(static_cast<double>(frame) * step, persons, boxes)};
+            rule.update(static_cast<double>(frame) * step, persons, parts)};
         reported.insert(reported.end(), events.begin(), events.end());
     }
     return reported;
 }
 
-// Report times of a rule that sees a NoHelmet box on person 1 at the given times only.
+// Report times of a rule that sees NoHelmet shown on person 1 at the given times only.
 std::vector<double> reportTimes(ViolationRule& rule, const std::vector<double>& times) {
     const std::vector<TrackedObject> persons{person(firstPerson)};
-    const std::vector<Detection> boxes{boxAt(noHelmetClass, headX, headY)};
+    const std::vector<PersonParts> parts{shows(noHelmetClass)};
     std::vector<double> reported;
     for (const double seconds : times) {
-        for (const ViolationEvent& event : rule.update(seconds, persons, boxes)) {
+        for (const ViolationEvent& event : rule.update(seconds, persons, parts)) {
             reported.push_back(event.nowSeconds);
         }
     }
@@ -123,9 +127,9 @@ std::vector<double> frameTimes(double first, int count) {
 }
 
 void checkSelect(Check& check) {
-    const std::vector<Detection> all{boxAt(personClass, 1.0F, 1.0F), boxAt(noVestClass, 2.0F, 2.0F),
-                                     boxAt(personClass, 3.0F, 3.0F)};
-    std::vector<Detection> selected{boxAt(helmetClass, headX, headY)};
+    const std::vector<Detection> all{boxAt(personClass, 1.0F), boxAt(noVestClass, 2.0F),
+                                     boxAt(personClass, 3.0F)};
+    std::vector<Detection> selected{boxAt(helmetClass, 0.0F)};
     selectClass(all, personClass, selected);
     check.expect(selected.size() == 2 && selected[0].left == all[0].left &&
                      selected[1].left == all[2].left,
@@ -134,11 +138,11 @@ void checkSelect(Check& check) {
     check.expect(selected.empty(), "selectClass of an absent class is empty");
 }
 
-// How many reports the boxes give on one person in a hold time.
-std::size_t reportsOf(const Logger& log, const std::vector<Detection>& boxes,
+// How many reports the parts give on one person in a hold time.
+std::size_t reportsOf(const Logger& log, const PersonParts& parts,
                       const ViolationConfig& config = {}) {
     ViolationRule rule{makeRule(log, config)};
-    return runFrames(rule, {person(firstPerson)}, boxes, holdFrames).size();
+    return runFrames(rule, {person(firstPerson)}, {parts}, holdFrames).size();
 }
 
 // Two classes with the role no_helmet (NoHelmet and RegularHat, the default): either one is a
@@ -146,69 +150,42 @@ std::size_t reportsOf(const Logger& log, const std::vector<Detection>& boxes,
 void checkSharedRole(Check& check, const Logger& log) {
     ViolationConfig plain;
     plain.noHelmetClasses = {noHelmetClass};
-    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}, plain) == 0,
+    check.expect(reportsOf(log, shows(regularHatClass), plain) == 0,
                  "RegularHat without a role is not a violation");
     const ViolationConfig hat;
-    check.expect(reportsOf(log, {boxAt(regularHatClass, headX, headY)}, hat) == 1,
+    check.expect(reportsOf(log, shows(regularHatClass), hat) == 1,
                  "RegularHat as no_helmet is a violation");
-    check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY)}, hat) == 1,
-                 "NoHelmet still is");
+    check.expect(reportsOf(log, shows(noHelmetClass), hat) == 1, "NoHelmet still is");
     ViolationRule rule{makeRule(log, hat)};
     const std::vector<ViolationEvent> reported{
-        runFrames(rule, {person(firstPerson)}, {boxAt(regularHatClass, headX, headY)}, holdFrames)};
+        runFrames(rule, {person(firstPerson)}, {shows(regularHatClass)}, holdFrames)};
     check.expect(reported.size() == 1 && reported.front().noHelmet && !reported.front().noVest,
                  "RegularHat is reported as no helmet");
 }
 
-void checkAttach(Check& check, const Logger& log) {
-    check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY)}) == 1, "NoHelmet inside");
-    check.expect(reportsOf(log, {boxAt(noVestClass, headX, chestY)}) == 1, "NoVest inside");
-    check.expect(reportsOf(log, {boxAt(noHelmetClass, outsideX, headY)}) == 0, "centre outside");
-    check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY, weak)}) == 0,
-                 "below confidence");
-    check.expect(reportsOf(log, {boxAt(noHelmetClass, headX, headY, defaultViolationConfidence)}) ==
-                     1,
-                 "at the confidence threshold");
-    check.expect(reportsOf(log, {boxAt(helmetClass, headX, headY), boxAt(vestClass, headX, chestY),
-                                 boxAt(personClass, headX, chestY)}) == 0,
-                 "Helmet, Vest and Person are not violations");
-}
-
-// Which of two persons is reported for one box: the id of the only report, or 0.
-int chosenPerson(const Logger& log, const TrackedObject& first, const TrackedObject& second,
-                 const Detection& box) {
+void checkParts(Check& check, const Logger& log) {
+    check.expect(reportsOf(log, shows(noHelmetClass)) == 1, "NoHelmet head");
+    check.expect(reportsOf(log, shows(-1, noVestClass)) == 1, "NoVest body");
+    check.expect(reportsOf(log, shows(helmetClass, vestClass)) == 0,
+                 "Helmet and Vest are not violations");
+    check.expect(reportsOf(log, PersonParts{}) == 0, "nothing shown");
+    const ViolationRule shown{makeRule(log)};
+    check.expect(shown.showsViolation(shows(noHelmetClass)) &&
+                     shown.showsViolation(shows(helmetClass, noVestClass)) &&
+                     shown.showsViolation(shows(regularHatClass)) &&
+                     !shown.showsViolation(shows(helmetClass, vestClass)) &&
+                     !shown.showsViolation(PersonParts{}),
+                 "showsViolation: a no_helmet head or a no_vest body");
     ViolationRule rule{makeRule(log)};
-    const std::vector<ViolationEvent> reported{runFrames(rule, {first, second}, {box}, holdFrames)};
-    return reported.size() == 1 ? reported.front().trackId : 0;
-}
-
-void checkChoice(Check& check, const Logger& log) {
-    // The box [230, 270] x [280, 320] has its centre in both persons: `wide` holds all of it,
-    // `narrow` (x up to 260) holds 30 of its 40 width.
-    constexpr float wideRight{400.0F};
-    constexpr float narrowLeft{200.0F};
-    constexpr float narrowRight{260.0F};
-    constexpr float boxCentreX{250.0F};
-    check.expect(chosenPerson(log, person(firstPerson, personLeft, wideRight),
-                              person(secondPerson, narrowLeft, narrowRight),
-                              boxAt(noVestClass, boxCentreX, chestY)) == firstPerson,
-                 "the larger share of the box wins");
-    // The whole box is inside both persons: the smaller person wins.
-    constexpr float bigRight{500.0F};
-    constexpr float smallLeft{150.0F};
-    constexpr float smallRight{350.0F};
-    check.expect(chosenPerson(log, person(thirdPerson, personLeft, bigRight),
-                              person(fourthPerson, smallLeft, smallRight),
-                              boxAt(noHelmetClass, boxCentreX, headY)) == fourthPerson,
-                 "equal share: the smaller person wins");
+    check.expect(runFrames(rule, {person(firstPerson)}, {}, holdFrames).empty(),
+                 "a person without parts is not a violation");
 }
 
 void checkTiming(Check& check, const Logger& log) {
     ViolationRule rule{makeRule(log)};
     constexpr int frames{20};
     const std::vector<ViolationEvent> reported{
-        runFrames(rule, {person(trackedPerson)},
-                  {boxAt(noHelmetClass, headX, headY), boxAt(noVestClass, headX, chestY)}, frames)};
+        runFrames(rule, {person(trackedPerson)}, {shows(noHelmetClass, noVestClass)}, frames)};
     check.expect(reported.size() == 1, "reported once");
     if (reported.empty()) {
         return;
@@ -230,12 +207,12 @@ void checkTiming(Check& check, const Logger& log) {
 void checkViolating(Check& check, const Logger& log) {
     ViolationRule rule{makeRule(log)};
     const std::vector<TrackedObject> persons{person(firstPerson)};
-    const std::vector<Detection> boxes{boxAt(noHelmetClass, headX, headY)};
-    (void)rule.update(0.0, persons, boxes);
+    const std::vector<PersonParts> parts{shows(noHelmetClass)};
+    (void)rule.update(0.0, persons, parts);
     check.expect(rule.openCount() == 1 && !rule.isViolating(firstPerson),
                  "a violation that is not reported yet is open but not violating");
     for (const double seconds : frameTimes(step, static_cast<int>(holdTime / step))) {
-        (void)rule.update(seconds, persons, boxes);
+        (void)rule.update(seconds, persons, parts);
     }
     check.expect(rule.isViolating(firstPerson), "violating once reported");
 }
@@ -278,15 +255,16 @@ void checkGap(Check& check, const Logger& log) {
                  "one report per violation, re-armed after it ended");
 }
 
-// A report whose event was lost downstream is sent again: at the next frame with a box, with the
-// same start, marked as resent, and only once. Without a box it waits; an end loses it, counted.
+// A report whose event was lost downstream is sent again: at the next frame with a violating
+// part, with the same start, marked as resent, and only once. Without one it waits; an end loses
+// it, counted.
 void checkResend(Check& check, const Logger& log) {
     constexpr double later{10.0};
     const std::vector<TrackedObject> persons{person(firstPerson)};
-    const std::vector<Detection> boxes{boxAt(noHelmetClass, headX, headY)};
-    const std::vector<Detection> none;
+    const std::vector<PersonParts> violating{shows(noHelmetClass)};
+    const std::vector<PersonParts> none{PersonParts{}};
     ViolationRule rule{makeRule(log)};
-    const std::vector<ViolationEvent> first{runFrames(rule, persons, boxes, holdFrames)};
+    const std::vector<ViolationEvent> first{runFrames(rule, persons, violating, holdFrames)};
     check.expect(first.size() == 1 && !first.front().resent, "resend: the first report is new");
     check.expect(!rule.resend(secondPerson) && rule.unsentCount() == 1,
                  "resend: a track without a reported violation is refused and counted");
@@ -295,12 +273,12 @@ void checkResend(Check& check, const Logger& log) {
     const double waitTime{holdTime + step};
     check.expect(rule.update(waitTime, persons, none).empty(), "resend: waits for a box");
     const double sendTime{waitTime + step};
-    const std::vector<ViolationEvent> again{rule.update(sendTime, persons, boxes)};
+    const std::vector<ViolationEvent> again{rule.update(sendTime, persons, violating)};
     check.expect(again.size() == 1 && again.front().resent &&
                      again.front().trackId == firstPerson && again.front().startSeconds == 0.0 &&
                      again.front().nowSeconds == sendTime,
                  "resend: sent again at the next box, same start, this frame");
-    check.expect(rule.update(sendTime + step, persons, boxes).empty(), "resend: only once");
+    check.expect(rule.update(sendTime + step, persons, violating).empty(), "resend: only once");
 
     // Asked again, then the violation ends before a box comes: the event is lost and counted.
     check.expect(rule.resend(firstPerson), "resend: a second request");
@@ -309,7 +287,7 @@ void checkResend(Check& check, const Logger& log) {
                  "resend: an ended violation loses its resend, counted");
     std::vector<ViolationEvent> fresh;
     for (const double seconds : frameTimes(later + step, holdFrames + 1)) {
-        const std::vector<ViolationEvent>& events{rule.update(seconds, persons, boxes)};
+        const std::vector<ViolationEvent>& events{rule.update(seconds, persons, violating)};
         fresh.insert(fresh.end(), events.begin(), events.end());
     }
     check.expect(fresh.size() == 1 && !fresh.front().resent,
@@ -323,13 +301,12 @@ void checkResend(Check& check, const Logger& log) {
 void checkPersons(Check& check, const Logger& log) {
     constexpr float farLeft{600.0F};
     constexpr float farRight{800.0F};
-    constexpr float farCentre{700.0F};
     ViolationRule rule{makeRule(log)};
     const std::vector<ViolationEvent> reported{
         runFrames(rule, {person(firstPerson), person(secondPerson, farLeft, farRight)},
-                  {boxAt(noVestClass, farCentre, chestY)}, holdFrames)};
+                  {shows(helmetClass, vestClass), shows(-1, noVestClass)}, holdFrames)};
     check.expect(reported.size() == 1 && reported.front().trackId == secondPerson,
-                 "only the person with the box is reported");
+                 "only the person with the violating part is reported");
 }
 
 void checkCapacity(Check& check, const Logger& log) {
@@ -346,18 +323,18 @@ void checkCapacity(Check& check, const Logger& log) {
     // Persons one after the other, each seen once: ended violations are forgotten, so nothing
     // overflows.
     for (int trackId = 1; trackId <= manyPersons; ++trackId) {
-        (void)rule.update(trackId * apart, {person(trackId)}, {boxAt(noHelmetClass, headX, headY)});
+        (void)rule.update(trackId * apart, {person(trackId)}, {shows(noHelmetClass)});
     }
     check.expect(rule.overflowCount() == 0, "ended violations free their slot");
     // Six persons in one frame with a capacity of four: two are ignored and counted.
     std::vector<TrackedObject> crowd;
-    std::vector<Detection> boxes;
+    std::vector<PersonParts> parts;
     for (int index = 0; index < crowdSize; ++index) {
         const float left{static_cast<float>(index) * crowdStep};
         crowd.push_back(person(crowdFirstId + index, left, left + crowdWidth));
-        boxes.push_back(boxAt(noHelmetClass, left + (crowdWidth / 2), headY));
+        parts.push_back(shows(noHelmetClass));
     }
-    (void)rule.update(laterTime, crowd, boxes);
+    (void)rule.update(laterTime, crowd, parts);
     check.expect(rule.overflowCount() == 2, "persons beyond the capacity are counted");
 }
 
@@ -380,9 +357,6 @@ void checkConfig(Check& check, const Logger& log) {
     bad = ViolationConfig{};
     bad.capacity = 0;
     check.expect(!ViolationRule::create(bad, log), "zero capacity refused");
-    bad = ViolationConfig{};
-    bad.minConfidence = bigConfidence;
-    check.expect(!ViolationRule::create(bad, log), "confidence above 1 refused");
 }
 } // namespace
 
@@ -390,9 +364,8 @@ int main() {
     const Logger log{"TEST_RULE", LogLevel::Debug};
     Check check{log};
     checkSelect(check);
-    checkAttach(check, log);
+    checkParts(check, log);
     checkSharedRole(check, log);
-    checkChoice(check, log);
     checkTiming(check, log);
     checkViolating(check, log);
     checkGap(check, log);

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "byte_tracker.h"
+#include "part_state.h"
 #include "camera.h"
 #include "cpu_affinity.h"
 #include "dmabuf.h"
@@ -115,6 +116,7 @@ struct Parts {
     NpuInfer npu;
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
     SourceMapping mapping;
     std::optional<RecordWorker> record;
@@ -134,7 +136,8 @@ struct PipelineState {
           preprocess{std::move(parts.preprocess)}, cameraImages{std::move(parts.cameraImages)},
           inputs{std::move(parts.inputs)}, npu{std::move(parts.npu)},
           postprocessor{std::move(parts.postprocessor)}, tracker{std::move(parts.tracker)},
-          rule{std::move(parts.rule)}, mapping{parts.mapping}, record{std::move(parts.record)},
+          partState{std::move(parts.partState)}, rule{std::move(parts.rule)},
+          mapping{parts.mapping}, record{std::move(parts.record)},
           session{std::move(parts.session)}, stream{std::move(parts.stream)},
           output{std::move(parts.output)}, evidence{std::move(parts.evidence)} {
         persons.reserve(maxDetections);
@@ -154,6 +157,7 @@ struct PipelineState {
     NpuInfer npu;
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
     SourceMapping mapping;
     // Declared before the output branch, which keeps a pointer to their queues.
@@ -196,10 +200,11 @@ std::optional<std::vector<RgaImage>> importCameraBuffers(const FrameSource& came
     return images;
 }
 
-// The tracker, the rule and the decoder, which need no device.
+// The decoder, the tracker, the part state and the rule, which need no device.
 struct Logic {
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
 };
 
@@ -232,7 +237,9 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
             return std::find(role.begin(), role.end(), classId) != role.end();
         }};
         const char* role{classId == classes.person  ? " (person)"
+                         : listed(classes.helmet)   ? " (helmet)"
                          : listed(classes.noHelmet) ? " (no_helmet)"
+                         : listed(classes.vest)     ? " (vest)"
                          : listed(classes.noVest)   ? " (no_vest)"
                                                     : ""};
         log.info("class ", index, ": ", classes.names[index], role);
@@ -245,14 +252,22 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     ruleConfig.noVestClasses = classes.noVest;
     ruleConfig.holdSeconds = options.holdSeconds;
     ruleConfig.gapSeconds = options.gapSeconds;
-    ruleConfig.minConfidence = options.minConfidence;
+    PartStateConfig partConfig;
+    partConfig.headClasses = classes.helmet;
+    partConfig.headClasses.insert(partConfig.headClasses.end(), classes.noHelmet.begin(),
+                                  classes.noHelmet.end());
+    partConfig.bodyClasses = classes.vest;
+    partConfig.bodyClasses.insert(partConfig.bodyClasses.end(), classes.noVest.begin(),
+                                  classes.noVest.end());
+    partConfig.minConfidence = options.minConfidence;
     std::optional<Postprocessor> decoder{Postprocessor::create(post, log)};
     std::optional<ByteTracker> tracker{ByteTracker::create(ByteTrackerConfig{}, log)};
+    std::optional<PartState> partState{PartState::create(partConfig, log)};
     std::optional<ViolationRule> rule{ViolationRule::create(ruleConfig, log)};
-    if (!decoder || !tracker || !rule) {
+    if (!decoder || !tracker || !partState || !rule) {
         return std::nullopt;
     }
-    return Logic{std::move(*decoder), std::move(*tracker), std::move(*rule)};
+    return Logic{std::move(*decoder), std::move(*tracker), std::move(*partState), std::move(*rule)};
 }
 
 // The camera and the RGA side: the frame buffers, the preprocess and the model input buffers.
@@ -432,6 +447,7 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
                  std::move(*npu),
                  std::move(logic->postprocessor),
                  std::move(logic->tracker),
+                 std::move(logic->partState),
                  std::move(logic->rule),
                  mapping,
                  std::move(record),
@@ -699,15 +715,20 @@ FrameData* freeFrameData(PipelineState& state, std::size_t& index) {
 
 // Copies the results of the frame into `data`.
 void fillFrameData(PipelineState& state, FrameData& data, const std::vector<TrackedObject>& tracked,
+                   const std::vector<PersonParts>& parts,
                    const std::vector<ViolationEvent>& events) {
     const std::vector<Detection>& detections{state.postprocessor.detections()};
     data.detections.assign(detections.begin(), detections.end());
     data.tracks.assign(tracked.begin(), tracked.end());
+    data.parts.assign(parts.begin(), parts.end());
     data.events.assign(events.begin(), events.end());
+    // Drawn as a violator only while a violating part is shown: the rule keeps a violation open
+    // gapSeconds after its last part, the drawing does not.
     data.violators.clear();
-    for (const TrackedObject& track : tracked) {
-        if (state.rule.isViolating(track.id)) {
-            data.violators.push_back(track.id);
+    for (std::size_t index{0}; index < tracked.size() && index < parts.size(); ++index) {
+        const int trackId{tracked[index].id};
+        if (state.rule.isViolating(trackId) && state.rule.showsViolation(parts[index])) {
+            data.violators.push_back(trackId);
         }
     }
 }
@@ -732,15 +753,17 @@ bool analyseFrame(PipelineState& state, const InferJob& job, NpuStats& stats) {
     selectClass(detections, state.options.classes.person, state.persons);
     const std::vector<TrackedObject>& tracked{state.tracker.update(state.persons)};
     takeResends(state);
+    const std::vector<PersonParts>& parts{
+        state.partState.update(job.captureSeconds, tracked, detections)};
     const std::vector<ViolationEvent>& events{
-        state.rule.update(job.captureSeconds, tracked, detections)};
+        state.rule.update(job.captureSeconds, tracked, parts)};
     logEvents(state, events);
     countEvents(state, events);
     stats.persons = tracked.size();
     std::size_t index{0};
     FrameData* data{freeFrameData(state, index)};
     if (data != nullptr) {
-        fillFrameData(state, *data, tracked, events);
+        fillFrameData(state, *data, tracked, parts, events);
         data->busy.store(true, std::memory_order_release);
         if (state.toWriter.put(OutputJob{job.cameraIndex, index, job.captureSeconds, job.number})) {
             stats.logic.add(millisecondsBetween(begin, Clock::now()));

@@ -9,9 +9,11 @@ struct RoleName {
     std::string_view name;
 };
 
-constexpr std::array<RoleName, 3> roleNames{{
+constexpr std::array<RoleName, 5> roleNames{{
     {ClassRole::Person, "person"},
+    {ClassRole::Helmet, "helmet"},
     {ClassRole::NoHelmet, "no_helmet"},
+    {ClassRole::Vest, "vest"},
     {ClassRole::NoVest, "no_vest"},
 }};
 
@@ -53,8 +55,8 @@ std::optional<ClassRole> parseClassRole(std::string_view text) {
 }
 
 std::vector<ClassSpec> defaultClassSpecs() {
-    return {{"Helmet", ClassRole::None},         {"NoHelmet", ClassRole::NoHelmet},
-            {"NoVest", ClassRole::NoVest},       {"Vest", ClassRole::None},
+    return {{"Helmet", ClassRole::Helmet},       {"NoHelmet", ClassRole::NoHelmet},
+            {"NoVest", ClassRole::NoVest},       {"Vest", ClassRole::Vest},
             {"RegularHat", ClassRole::NoHelmet}, {"Person", ClassRole::Person}};
 }
 
@@ -86,8 +88,14 @@ std::optional<ClassMap> makeClassMap(const std::vector<ClassSpec>& specs, const 
             }
             map.person = classId;
             break;
+        case ClassRole::Helmet:
+            map.helmet.push_back(classId);
+            break;
         case ClassRole::NoHelmet:
             map.noHelmet.push_back(classId);
+            break;
+        case ClassRole::Vest:
+            map.vest.push_back(classId);
             break;
         case ClassRole::NoVest:
             map.noVest.push_back(classId);
@@ -96,9 +104,13 @@ std::optional<ClassMap> makeClassMap(const std::vector<ClassSpec>& specs, const 
             break;
         }
     }
-    const std::array<std::pair<bool, ClassRole>, 3> required{
+    // Without a helmet or vest class the head or the body of PartState has only its violation
+    // classes: nothing votes against a wrong NoHelmet or NoVest box.
+    const std::array<std::pair<bool, ClassRole>, 5> required{
         {{map.person >= 0, ClassRole::Person},
+         {!map.helmet.empty(), ClassRole::Helmet},
          {!map.noHelmet.empty(), ClassRole::NoHelmet},
+         {!map.vest.empty(), ClassRole::Vest},
          {!map.noVest.empty(), ClassRole::NoVest}}};
     for (const auto& [present, role] : required) {
         if (!present) {
