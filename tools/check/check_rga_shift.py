@@ -1,5 +1,10 @@
 """Measure the sampling shift of the RGA letterbox (probe_rga_shift).
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). It still
+runs, but the job it measures is the letterbox of the app before the
+fixed 4:3 chain (911b405), not the current preprocess.
+
 ``probe_rga_shift OUTDIR`` runs the 4K NV12 to 640x640 job (rotation
 180) on a sine pattern (period 120 source pixels) on each core, with
 the source rectangle moved or shortened, and writes ``results.csv`` and
