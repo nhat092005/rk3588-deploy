@@ -7,7 +7,7 @@
 #include <vector>
 
 #include "freq_state.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "preprocess_method.h"
 #include "timing.h"
 
@@ -15,7 +15,7 @@
 struct Difference {
     double mean{0.0};
     double largest{0.0};
-    /** Percent of the values that differ by more than 16 (BIG_DIFF of check_letterbox.py). */
+    /** Percent of the values that differ by more than 16 (BIG_DIFF of check_preprocess.py). */
     double bigShare{0.0};
 };
 
@@ -65,7 +65,7 @@ struct MethodResult {
 /** @brief One source size and target size, with a result per method. */
 struct PointResult {
     ImageSize source;
-    int target{0};
+    ImageSize target;
     /** The pace of the FPS sweep, 0 for as fast as possible. Empty: calls back to back. */
     std::optional<int> fps;
     /** Not empty when the frame could not be made: then there are no methods. */

@@ -32,8 +32,8 @@ struct NpuState {
     rknn_context context{0};
     bool loaded{false};
     rknn_tensor_attr inputAttr{};
-    // Side of the square input in pixels, read from the model in create().
-    int inputSide{0};
+    // Width and height of the input in pixels, read from the model in create().
+    ImageSize inputSize{};
     // The shape of every output, as the model declares it.
     std::vector<std::vector<std::uint32_t>> outputDims;
     // Owned: released by the destructor.
@@ -82,21 +82,21 @@ std::optional<std::vector<char>> readFile(const char* path) {
     return content;
 }
 
-// The side of a square 3 channel image input, or 0 for any other input shape.
-int squareInputSide(const rknn_tensor_attr& attr) noexcept {
+// The width and height of a 3 channel image input, or 0 x 0 for any other input shape.
+ImageSize imageInputSize(const rknn_tensor_attr& attr) noexcept {
     constexpr std::uint32_t imageDims{4};
     constexpr std::uint32_t rgbChannels{3};
     if (attr.n_dims != imageDims) {
-        return 0;
+        return ImageSize{};
     }
     const bool nhwc{attr.fmt == RKNN_TENSOR_NHWC};
     const std::uint32_t channels{nhwc ? attr.dims[3] : attr.dims[1]};
     const std::uint32_t height{nhwc ? attr.dims[1] : attr.dims[2]};
     const std::uint32_t width{nhwc ? attr.dims[2] : attr.dims[3]};
-    if (channels != rgbChannels || height != width || height == 0) {
-        return 0;
+    if (channels != rgbChannels || height == 0 || width == 0) {
+        return ImageSize{};
     }
-    return static_cast<int>(height);
+    return ImageSize{static_cast<int>(width), static_cast<int>(height)};
 }
 
 // Queries the input attribute and every output attribute, then sizes the output buffers and
@@ -120,14 +120,15 @@ bool describeModel(NpuState& state) {
         state.log.error("rknn_query(INPUT_ATTR) ret=", status);
         return false;
     }
-    state.inputSide = squareInputSide(state.inputAttr);
-    if (state.inputSide == 0) {
-        state.log.error("the model input is not a square 3 channel image");
+    state.inputSize = imageInputSize(state.inputAttr);
+    if (state.inputSize.width == 0) {
+        state.log.error("the model input is not a 3 channel image");
         return false;
     }
-    state.log.info("NPU input: side=", state.inputSide, " size=", state.inputAttr.size,
+    state.log.info("NPU input: ", state.inputSize.width, "x", state.inputSize.height,
+                   " size=", state.inputAttr.size,
                    " size_with_stride=", state.inputAttr.size_with_stride);
-    // The data is handed over as uint8 NHWC, the layout of the RGB output of RgaLetterbox.
+    // The data is handed over as uint8 NHWC, the layout of the RGB output of RgaPreprocess.
     state.inputAttr.type = RKNN_TENSOR_UINT8;
     state.inputAttr.fmt = RKNN_TENSOR_NHWC;
 
@@ -152,7 +153,8 @@ bool describeModel(NpuState& state) {
         request.index = index;
         request.buf = values.data();
         request.size = static_cast<std::uint32_t>(values.size() * sizeof(float));
-        state.log.info("NPU output ", index, ": ", attr.n_elems, " values");
+        state.log.info("NPU output ", index, ": ", attr.n_elems, " values, ",
+                       get_format_string(attr.fmt));
     }
     return true;
 }
@@ -193,8 +195,8 @@ std::size_t NpuInfer::inputBytes() const noexcept {
     return state->inputAttr.size_with_stride;
 }
 
-int NpuInfer::inputSide() const noexcept {
-    return state->inputSide;
+ImageSize NpuInfer::inputSize() const noexcept {
+    return state->inputSize;
 }
 
 std::size_t NpuInfer::outputCount() const noexcept {

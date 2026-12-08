@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "box_mapper.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "logger.h"
 #include "rga.h"
 
@@ -94,7 +94,7 @@ struct OverlayConfig {
 
 /** @brief One box to draw. */
 struct OverlayBox {
-    /** The box in the pixels of the target image (BoxMapper::toDestination). */
+    /** The box in the pixels of the target image (BoxMapper::toImage). */
     PixelBox box;
     /** Class index of the detection. */
     int classId{0};

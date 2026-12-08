@@ -1,11 +1,14 @@
-"""Compare the RGA letterbox output with rk3588_common.model_io.
+"""Compare the RGA preprocess output with a numpy reference.
 
-The reference is NV12 to BGR (BT.601, full or limited range), the
-clockwise rotation, then ``preprocess`` (Ultralytics val LetterBox).
-Prints the difference to the RGA output and to the same output with red
-and blue swapped.
-Usage: check_letterbox.py nv12 width height rgb rotation range
-where range is ``full`` (what the camera driver reports) or ``limited``.
+The reference is NV12 to RGB (BT.601, full or limited range) at the
+frame size, the clockwise rotation, then ``cv2.resize`` (INTER_LINEAR)
+to the model size: what Ultralytics LetterBox does when the frame has
+the proportions of the model input, so there is no padding. Prints the
+difference to the RGA output and to the same output with red and blue
+swapped.
+Usage: check_preprocess.py nv12 width height rgb model_width
+model_height rotation range, where range is ``full`` (what the camera
+driver reports) or ``limited``.
 """
 
 import argparse
@@ -14,8 +17,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-
-from rk3588_common.model_io import IMGSZ, preprocess
 
 ROTATIONS = {
     0: None,
@@ -32,7 +33,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("nv12", type=Path, help="camera frame, NV12")
     parser.add_argument("width", type=int, help="frame width")
     parser.add_argument("height", type=int, help="frame height")
-    parser.add_argument("rgb", type=Path, help="RGA output, 640x640x3")
+    parser.add_argument("rgb", type=Path, help="RGA output, RGB888")
+    parser.add_argument("model_width", type=int, help="model input width")
+    parser.add_argument("model_height", type=int, help="model input height")
     parser.add_argument("rotation", type=int, choices=sorted(ROTATIONS))
     parser.add_argument("range", choices=("full", "limited"))
     return parser.parse_args()
@@ -56,7 +59,7 @@ def nv12_to_bgr(yuv: np.ndarray, full_range: bool) -> np.ndarray:
 
 
 def reference(args: argparse.Namespace) -> np.ndarray:
-    """Return the expected (640, 640, 3) RGB image."""
+    """Return the expected (model_height, model_width, 3) RGB image."""
     raw = np.fromfile(args.nv12, dtype=np.uint8)
     rows = args.height * 3 // 2
     yuv = raw[: rows * args.width].reshape(rows, args.width)
@@ -64,7 +67,12 @@ def reference(args: argparse.Namespace) -> np.ndarray:
     code = ROTATIONS[args.rotation]
     if code is not None:
         bgr = cv2.rotate(bgr, code)
-    return preprocess(bgr)[0][0]
+    small = cv2.resize(
+        bgr,
+        (args.model_width, args.model_height),
+        interpolation=cv2.INTER_LINEAR,
+    )
+    return small[..., ::-1]
 
 
 def report(name: str, expected: np.ndarray, actual: np.ndarray) -> float:
@@ -82,7 +90,9 @@ def report(name: str, expected: np.ndarray, actual: np.ndarray) -> float:
 def main() -> int:
     """Compare and return 0 when the RGA output is close."""
     args = parse_args()
-    actual = np.fromfile(args.rgb, dtype=np.uint8).reshape(IMGSZ, IMGSZ, 3)
+    actual = np.fromfile(args.rgb, dtype=np.uint8).reshape(
+        args.model_height, args.model_width, 3
+    )
     expected = reference(args)
     same = report("rgb order", expected, actual)
     swapped = report("r/b swapped", expected, actual[..., ::-1])

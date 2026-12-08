@@ -16,7 +16,7 @@ make check-board          # run every test on the board
 
 # on the board, in ~/rk3588-board/deploy/bin
 ./rk3588_deploy                                # run with resource/config/app_config.json
-./rk3588_deploy --rotation 180 --archive true   # flags win over the file
+./rk3588_deploy --camera-rotation 180 --archive true   # flags win over the file
 ./rk3588_deploy --stream true                  # live view, see below
 ```
 
@@ -93,64 +93,75 @@ Runs the real pipeline on `.mp4` files instead of the camera.
 2. In `resource/config/app_config.json` set:
 
 ```json
-"input":   {"source": "file", "path": "resource/demo"},
-"encode":  {"file_format": "mp4"},
-"session": {"enabled": true, "output_dir": "/data/demo"}
+"source": {"type": "demo", "demo": {"path": "resource/demo", "output_dir": "/data/demo"}},
+"output": {"file_format": "mp4"}
 ```
 
 3. Run `./rk3588_deploy`. Each video gives `/data/demo/<video name>.mp4`.
 
 | Rule | |
 |---|---|
-| Order | One `.mp4` at a time, by name. `input.path` may also be one file. A relative path starts at the folder that holds `bin/` |
+| Order | One `.mp4` at a time, by name. `source.demo.path` may also be one file. A relative path starts at the folder that holds `bin/` |
 | Output | Written as `<name>.mp4.part`, renamed when the video is done. A rerun overwrites. Ctrl+C leaves only the `.part` |
-| Pace | Real time, as with the camera: frames the NPU cannot follow are dropped (about 13 fps out with `ppe6-960`, see `skipped` in the log) |
+| Pace | Real time, as with the camera: frames the NPU cannot follow are dropped (see `skipped` in the log) |
 | Failure | A bad video is skipped, the others run, exit code 1 at the end |
-| Not used | `camera.node`, `camera.width`, `camera.height`, `camera.rotation` (a video file is upright). Violations are off |
-| Required | `session.enabled` `true` |
+| Not used | `source.camera.node`, `source.camera.rotation` (a video file is upright). Violations are off |
+| Size | The frame size of the config (`source.camera.width`, `source.camera.height`) |
 | Not supported | 10-bit, above 4K, size change inside a video, rotation flag of the file |
 
 ## Video files
 
-Two flags save the finished H.265 video. Both are off by default and can run together.
+Two outputs save the finished H.265 video at the frame size: the archive of the camera, and the file of each demo video.
 
-| | `--archive true` | `--session true` |
+| | `--archive true` | Demo (`--source demo`) |
 |---|---|---|
-| For | Looking back at the last part | The whole run |
-| File | Segments of 60 s | One file, start to stop |
-| Folder | `/data/archive/<YYYY-MM-DD>/<HHMMSS>.h265` | `/data/sessions/<YYYY-MM-DD>/<HHMMSS>.h265` |
+| For | Looking back at the last part | The whole video, with the boxes |
+| File | Segments of 60 s | One file per demo video |
+| Folder | `/data/archive/<YYYY-MM-DD>/<HHMMSS>.h265` | `source.demo.output_dir/<video name>.h265` |
 | Size limit | Deletes the oldest over `max_storage_gb` (5) or `keep_days` (7) | None |
 | Below `min_free_gb` (3) | Deletes the oldest | Closes the file, logs one warning, stops writing |
 | Power cut | Loses the open segment | Loses about 1 s (about 1 to 2 s with `mp4`) |
 
 - `<HHMMSS>` is the start time. Runs of the same day share the folder. A name taken in the same second gets `_2`.
-- The folder must exist and be writable. For `--session`, a bad folder or a volume already below `min_free_gb` stops the app with exit code 1 before the camera opens.
+- The folder must exist and be writable. For the demo, a bad folder or a volume already below `min_free_gb` stops the app with exit code 1 before the video opens.
 - Play a file with `ffplay`. Join segments: `cat <day>/*.h265 > day.h265`.
-- `--file-format` takes `h265` (default, the encoder's bytes) or `mp4` (fragmented MP4: the file is `.mp4`, has the time of every frame, and still plays after a power cut). It applies to the archive, the session and the clip of a violation. Details in `resource/config/README.md`.
-- `downscale` (in the group of the output, see `resource/config/README.md`) writes smaller video: `--archive-downscale true --archive-downscale-height 1080`. The target bitrate follows the pixels, so a 1080 stream aims at a quarter of the 4K one.
-- The low heap of the board (about 75 MB usable) is nearly full with the violation images at the camera size, so a scaled video output also needs `--violation-image-downscale true` or `--violation-image false`. The app says so and exits with code 1 when it runs out.
-- 20 Mbit/s is about 9 GB an hour. `/data` on the board is the 29 GB system card, so for a long run mount a bigger disk and set `--session-output-dir`.
+- `--file-format` takes `h265` (default, the encoder's bytes) or `mp4` (fragmented MP4: the file is `.mp4`, has the time of every frame, and still plays after a power cut). It applies to the archive, the demo file and the clip of a violation. Details in `resource/config/README.md`.
+- Smaller files: a lower `--video-kbps`, or a smaller frame size (`resource/config/README.md`, Frame size).
+- 20 Mbit/s is about 9 GB an hour. `/data` on the board is the 29 GB system card, so for a long run mount a bigger disk and set the output folder there.
 
 ## Pipeline
 
 ```
-camera -> letterbox (RGA) -> NPU -> tracker -> rule -> draw -> H.265
-                                                  \-> JPEG + clip (violation)
+camera -> preprocess (RGA) -> NPU -> tracker -> rule -> draw -> H.265
+                                                   \-> JPEG + clip (violation)
 ```
+
+One chain, logged at start: `sensor 4224x3136 -> crop 4160x3120+32+8 -> camera 2304x1728 -> NPU 768x576 (x3.00)`.
+
+| Stage | Size | Set by |
+|---|---|---|
+| Sensor | 4224x3136 | read from the camera at open |
+| ISP crop | largest centred crop with the proportions of the frame, sides a multiple of 16 (4160x3120 at 32, 8) | computed at open |
+| Frame (ISP output, every stored output) | 2304x1728 | `source.camera.width`, `height` |
+| Model input | 768x576, the whole frame scaled down, no padding | read from the model |
+
+- The model must have the proportions of the upright frame and be no larger; the app stops at start otherwise. A box of the model maps back by one scale (frame width / model width).
+- The model must have a split head: six outputs, box `{1,4,H/s,W/s}` (reg_max 1) and class logits `{1,nc,H/s,W/s}` for the strides 8, 16, 32, decoded on the CPU. A one-output head is refused at start.
+- The model file is `resource/rknn/anc1-slim-768x576-rk3588.rknn` (ANC1_Slim 768x576, not in git).
 
 A full queue drops the frame and counts it. It never blocks the producer.
 
 | Thread | Work |
 |---|---|
-| camera | V4L2 dequeue, RGA letterbox |
+| camera | V4L2 dequeue, RGA preprocess (scale and rotate in NV12 to the model size, then NV12 to RGB) |
 | NPU | Inference, decode, tracker, rule |
 | writer | Upright copy, outlines, labels, H.265, clip ring |
 | evidence | 2 JPEGs, `event.json`, the clip (`clip.h265` or `clip.mp4`), retention. Not started with `--violation false` |
 | archive | Segment files, only with `--archive true` |
-| session | One file for the run, only with `--session true` |
+| session | The file of a demo video, only with `--source demo` |
 | stream | Packets to `ffmpeg`, only with `--stream true` |
 
-Camera, NPU, writer and evidence each have their own big core. The archive (core 3), the stream (core 2) and the session (core 1) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
+Camera, NPU, writer and evidence each have their own big core. The archive (core 3), the stream (core 2) and the session (core 1, the demo file) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
 
 ## Probes
 
@@ -163,8 +174,8 @@ Usage is in each file header. Exit 0 and a last line `PASS` mean success.
 | `device/probe_camera` | V4L2 capture: format, FPS, dropped frames |
 | `device/probe_dmabuf` | DMA-BUF heaps with RGA, RKNN, MPP |
 | `device/probe_fill_heap` | RGA colour fill on one heap: a `system` buffer with a page above 4 GB fails |
-| `device/probe_rga_core` | Each job on `system` buffers, on the RGA3, the RGA2 and the kernel's choice |
-| `stage/probe_letterbox` | RGA letterbox, then `check_letterbox.py` |
+| `device/probe_rga_core` | Each RGA job of the pipeline (camera frame on the `system` heap), on the RGA3, the RGA2 and the kernel's choice |
+| `stage/probe_preprocess` | RGA preprocess of a camera frame, then `check_preprocess.py` |
 | `stage/probe_jpeg` | RGA copy and MPP JPEG, then `check_jpeg.py` |
 | `stage/probe_overlay` | RGA outlines and labels on a 4K frame |
 | `stage/probe_file_source` | `FileSource` on a video: frames, pace, held buffers, colour, end of file |
@@ -180,7 +191,7 @@ Cross-compile only. Run on the board with the frequencies locked (`sh/env/lock_f
 
 | Bench | Measures |
 |---|---|
-| `bench_preprocess` | Stage 1 (rotate, scale, NV12 to RGB, place into 640x640): on a BT.601 full range frame (what the camera reports): CPU on 1 and 8 threads (`cv1`, `cv8`: one-pass colour conversion, `cv::resize`, `cv::rotate`, in the order of `model_io.preprocess`), RGA2, RGA3_0, RGA3_1 (two RGA calls each: colour conversion, then scale and rotate) and the kernel's choice. Latency p50, p95, p99, CPU time per frame, pixel difference to `cv1`. `--dump DIR` writes the input frame and each output for `check/check_bench_preprocess.py`. `--sweep source\|output\|fps` measures the source sizes (1280x720 to 7680x4320), the square output sizes (320 to 1024) or paced frames (10, 30, 60, 120 FPS and as fast as possible, `--seconds` each). `--npu MODEL` runs that `.rknn` model back to back on the NPU meanwhile (`--npu-cores auto\|012`); the result then also has the busy share of all the cores and the inferences done in the window. `--input FILE.nv12` (with `--size`, no `--pattern`, no `--sweep source`) reads the frame from a file instead of a synthetic one, for the accuracy flow. `--json FILE` writes every point and method, the OpenCV build and the clock state of the board before and after (read from sysfs, `locked` when every governor is `performance`). A method that the RGA driver refuses at a size is `rejected` with the driver message |
+| `bench_preprocess` | Stage 1 (rotate, scale to the model input, NV12 to RGB; the frame has the proportions of the model input, default 2304x1728 into 768x576, no padding): on a BT.601 full range frame (what the camera reports): CPU on 1 and 8 threads (`cv1`, `cv8`: one-pass colour conversion, `cv::resize`, `cv::rotate`, in the order of `model_io.preprocess`), RGA2, RGA3_0, RGA3_1 (two RGA calls each, as the application: scale and rotate in NV12, then the colour conversion at the model size) and the kernel's choice. Latency p50, p95, p99, CPU time per frame, pixel difference to `cv1`. `--dump DIR` writes the input frame and each output for `check/check_bench_preprocess.py`. `--sweep source\|output\|fps` measures the 4:3 source sizes (1024x768 to 4160x3120), the 4:3 output sizes (320x240 to 1024x768) or paced frames (10, 30, 60, 120 FPS and as fast as possible, `--seconds` each). `--npu MODEL` runs that `.rknn` model back to back on the NPU meanwhile (`--npu-cores auto\|012`); the result then also has the busy share of all the cores and the inferences done in the window. `--input FILE.nv12` (with `--size`, no `--pattern`, no `--sweep source`) reads the frame from a file instead of a synthetic one, for the accuracy flow. `--json FILE` writes every point and method, the OpenCV build and the clock state of the board before and after (read from sysfs, `locked` when every governor is `performance`). A method that the RGA driver refuses at a size is `rejected` with the driver message |
 | `bench_draw` | Stage 2 (draw the box outlines on the NV12 frame in place): `RgaOverlay` on the RGA2 (R2, the reference) against OpenCV on the CPU, 1 and 8 threads (cv1, cv8: the Y and Cb Cr planes filled through ROIs, same colour bytes and same drawing order, so the three frames are equal byte for byte). Synthetic gradient frame in the `reserved` heap, boxes of person size from `makeDrawBoxes` (same for every method), 4 pixels wide. `--sweep boxes` (1, 4, 12, 34, 64, 128 on `--size`), `--sweep source` (1280x720 to 7680x4320 with `--boxes`), `--frame reused|fresh` (fresh: an RGA copy brings back the untouched frame before every run, not timed), `--json FILE`, `--dump DIR` (`base.nv12`, `<label>.nv12`, `boxes.txt`). Per method latency p50/p95/p99, CPU ms per frame, busy share of all cores and the bytes that differ from R2. Not measured: labels (`RgaLabels`), the NPU running, pacing |
 | `bench_encode` | Stage 3, hardware side (H.265 encode): the MPP encoder as the application uses it (`VideoEncoder`, constant bitrate, key frame every `--gop` frames) on a clip of NV12 frames (`--input CLIP.nv12`, from `generate/make_encode_clip.py`). A frame is copied into one of three dma-bufs and synced for the device before each encode (not timed). Per run: encode-only frames per second, latency p50/p95/p99, CPU ms per frame (around the encode), stream bytes and bitrate; `--out` writes the stream of the last run, `--json FILE`. The CPU side is `accuracy/run_encode_x265.py` |
 | `bench_jpeg` | Stage 4 (JPEG encode of one NV12 image, as a violation snapshot): the MPP encoder (`JpegEncoder`) against libjpeg-turbo on one CPU thread (raw planes in, 4:2:0, CbCr plane split with OpenCV, standard tables, default DCT), on images of a clip (`--input CLIP.nv12 --size WxH`, 8 images, step 11). Per method and quality (`--qualities`, default 50, 75, 90, 99): latency p50/p95/p99 over `--runs` encodes after `--warmup`, CPU ms per image (around the encode), mean bytes; `--out-dir` writes the JPEG of each image for `accuracy/check_jpeg_bench.py`, `--json FILE`. Run it with `taskset -c N` for a fixed core: the MPP time depends on it |
@@ -191,8 +202,8 @@ Cross-compile only. Run on the board with the frequencies locked (`sh/env/lock_f
 | Script | Use |
 |---|---|
 | `check/nv12_to_png.py` | Raw NV12 frame to PNG |
-| `check/check_letterbox.py` | RGA letterbox vs `model_io.preprocess` |
-| `check/check_bench_preprocess.py` | `bench_preprocess --dump` files vs `model_io.preprocess`: padding must be exact, difference per method |
+| `check/check_preprocess.py` | RGA preprocess of `probe_preprocess` vs numpy (convert, rotate, `cv2.resize`) |
+| `check/check_bench_preprocess.py` | `bench_preprocess --dump` files vs numpy (convert, rotate, `cv2.resize`): difference and channel order per method |
 | `check/check_jpeg.py` | JPEG vs its NV12 source |
 | `check/check_output.py` | Files of one violation: 2 JPEGs, clip |
 | `check/check_recordings.py` | Decode every segment, count frames |
@@ -211,7 +222,7 @@ Cross-compile only. Run on the board with the frequencies locked (`sh/env/lock_f
 | `accuracy/detect_postprocess.py` | Numpy post-processing of the three detector families (port of the `rknn_model_zoo` v2.3.2 one, confidence 0.001, NMS 0.65); tests in `accuracy/test_detect_postprocess.py` and `accuracy/test_canvas.py` (`pytest`) |
 | `plot/plot_map.py` | Figure 5 (change of detection mAP per method, all pictures and the scaled-up ones) and its table from `map.json` of `accuracy/eval_map.py`; `--canvas WxH --name fig6_map_change` for the single panel figure 6 |
 | `generate/make_label_font.py` | Write `label_font.h` |
-| `generate/make_postprocess_fixture.py` | Post-processing test data: `make_postprocess_fixture.py DUMP.npz > test/vision/postproc/postprocess_fixture.h`, with the first three images of a sparse board dump of `infer_dump.py` (rk3588-ai, here the 6-class 960 model `ppe6_yolov8s_960_ext`) and the detections of `model_io.postprocess_raw`, equal scores taken by rising anchor like the C++ code. Needs the repo `.venv` |
+| `generate/make_split_fixture.py` | Post-processing test data: `make_split_fixture.py RAW.npz [--frame 2304x1728] | clang-format --assume-filename=split_fixture.h > test/vision/postproc/split_fixture.h`, with the raw RKNNLite outputs `o<image>_<output>` of three images of a six-output INT8 model (here ANC1_Slim 768x576) and the detections of `model_io.postprocess_raw(split=True)` at two mappings (the model input, the frame); equal scores taken by rising anchor like the C++ code; cells below probability 0.01 are rebuilt as box 0, logit -20 on both sides. Needs the repo `.venv` |
 | `generate/make_tracker_fixture.py` | Tracker test data (needs `lap`: `make sync`) |
 
 ## Conventions

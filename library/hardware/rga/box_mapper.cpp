@@ -9,37 +9,21 @@ double clip(double value, double limit) noexcept {
 }
 } // namespace
 
-std::optional<BoxMapper> BoxMapper::create(const LetterboxLayout& layout,
-                                           ImageSize destination) noexcept {
-    if (layout.source.width <= 0 || layout.source.height <= 0 || layout.gain <= 0.0 ||
-        destination.width <= 0 || destination.height <= 0) {
+std::optional<BoxMapper> BoxMapper::create(ImageSize model, ImageSize image) noexcept {
+    if (model.width <= 0 || model.height <= 0 || image.width <= 0 || image.height <= 0 ||
+        static_cast<long long>(model.width) * image.height !=
+            static_cast<long long>(image.width) * model.height) {
         return std::nullopt;
     }
-    return BoxMapper{layout, destination};
+    return BoxMapper{static_cast<double>(image.width) / model.width, image};
 }
 
-PixelBox BoxMapper::toSource(const PixelBox& model) const noexcept {
-    const double width{static_cast<double>(layout.source.width)};
-    const double height{static_cast<double>(layout.source.height)};
-    const auto horizontal{[&](float value) {
-        return clip((static_cast<double>(value) - layout.left) / layout.gain, width);
+PixelBox BoxMapper::toImage(const PixelBox& model) const noexcept {
+    const double width{static_cast<double>(image.width)};
+    const double height{static_cast<double>(image.height)};
+    const auto map{[this](float value, double limit) {
+        return static_cast<float>(clip(static_cast<double>(value) * scale, limit));
     }};
-    const auto vertical{[&](float value) {
-        return clip((static_cast<double>(value) - layout.top) / layout.gain, height);
-    }};
-    return PixelBox{
-        static_cast<float>(horizontal(model.left)), static_cast<float>(vertical(model.top)),
-        static_cast<float>(horizontal(model.right)), static_cast<float>(vertical(model.bottom))};
-}
-
-PixelBox BoxMapper::toDestination(const PixelBox& model) const noexcept {
-    const PixelBox source{toSource(model)};
-    const double scaleX{static_cast<double>(destination.width) /
-                        static_cast<double>(layout.source.width)};
-    const double scaleY{static_cast<double>(destination.height) /
-                        static_cast<double>(layout.source.height)};
-    return PixelBox{static_cast<float>(static_cast<double>(source.left) * scaleX),
-                    static_cast<float>(static_cast<double>(source.top) * scaleY),
-                    static_cast<float>(static_cast<double>(source.right) * scaleX),
-                    static_cast<float>(static_cast<double>(source.bottom) * scaleY)};
+    return PixelBox{map(model.left, width), map(model.top, height), map(model.right, width),
+                    map(model.bottom, height)};
 }

@@ -38,13 +38,11 @@ std::optional<SessionWorker> SessionWorker::create(const AppOptions& options, co
         static_cast<std::size_t>(static_cast<double>(bytesPerSecond) * ringSeconds) * ringMargin};
     std::unique_ptr<PacketQueue> queue{
         PacketQueue::create(ringBytes, maxQueuedPackets, defaultVideoCapacity)};
-    // The demo names the file after the video; the camera names it by the clock.
-    const std::string videoName{options.inputSource == InputSource::File
-                                    ? std::filesystem::path{options.inputPath}.stem().string()
-                                    : std::string{}};
+    // The file of a demo run is named after its video.
+    const std::string videoName{std::filesystem::path{options.demoPath}.stem().string()};
     std::optional<SessionWriter> writer{SessionWriter::create(
-        SessionConfig{options.sessionDir,
-                      static_cast<std::uint64_t>(options.sessionMinFreeGb * bytesPerGigabyte),
+        SessionConfig{options.demoOutputDir,
+                      static_cast<std::uint64_t>(options.demoMinFreeGb * bytesPerGigabyte),
                       defaultFileMode, nullptr, videoOutputOf(options.fileFormat), videoName},
         log)};
     if (!queue || !writer) {

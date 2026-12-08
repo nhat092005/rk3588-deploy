@@ -16,7 +16,7 @@ constexpr std::size_t programIndex{0};
 constexpr std::string_view helpFlag{"--help"};
 constexpr std::string_view configFlag{"--config"};
 constexpr std::string_view modelKey{"model"};
-constexpr std::string_view inputPathKey{"input.path"};
+constexpr std::string_view demoPathKey{"source.demo.path"};
 constexpr std::string_view classesKey{"classes"};
 
 // A whole number in [low, high], or false for junk, trailing text or a value out of range.
@@ -51,18 +51,32 @@ bool setConfig(AppOptions& options, const char* text) {
     return *text != '\0';
 }
 
-bool setInputSource(AppOptions& options, const char* text) {
+bool setSource(AppOptions& options, const char* text) {
     const std::string_view value{text};
-    if (value != "camera" && value != "file") {
+    if (value != "camera" && value != "demo") {
         return false;
     }
-    options.inputSource = value == "file" ? InputSource::File : InputSource::Camera;
+    options.inputSource = value == "demo" ? InputSource::Demo : InputSource::Camera;
     return true;
 }
 
-bool setInputPath(AppOptions& options, const char* text) {
-    options.inputPath = text;
+bool setDemoPath(AppOptions& options, const char* text) {
+    options.demoPath = text;
     return *text != '\0';
+}
+
+bool setDemoOutputDir(AppOptions& options, const char* text) {
+    options.demoOutputDir = text;
+    return *text != '\0';
+}
+
+bool setDemoMinFreeGb(AppOptions& options, const char* text) {
+    double value{0.0};
+    if (!parseReal(text, 0.0, maxStorageGbLimit, value)) {
+        return false;
+    }
+    options.demoMinFreeGb = value;
+    return true;
 }
 
 bool setNode(AppOptions& options, const char* text) {
@@ -70,22 +84,23 @@ bool setNode(AppOptions& options, const char* text) {
     return *text != '\0';
 }
 
-bool setWidth(AppOptions& options, const char* text) {
+// A camera side: a multiple of cameraSideStep up to maxCameraSide. The 4:3 check needs both sides
+// and is done once all sources are read.
+bool parseCameraSide(const char* text, int& side) {
     std::int64_t value{0};
-    if (!parseWhole(text, 1, maxCameraSide, value) || value % 2 != 0) {
+    if (!parseWhole(text, cameraSideStep, maxCameraSide, value) || value % cameraSideStep != 0) {
         return false;
     }
-    options.width = static_cast<int>(value);
+    side = static_cast<int>(value);
     return true;
 }
 
+bool setWidth(AppOptions& options, const char* text) {
+    return parseCameraSide(text, options.width);
+}
+
 bool setHeight(AppOptions& options, const char* text) {
-    std::int64_t value{0};
-    if (!parseWhole(text, 1, maxCameraSide, value) || value % 2 != 0) {
-        return false;
-    }
-    options.height = static_cast<int>(value);
-    return true;
+    return parseCameraSide(text, options.height);
 }
 
 bool setRotation(AppOptions& options, const char* text) {
@@ -171,29 +186,6 @@ bool setViolationClip(AppOptions& options, const char* text) {
     return parseSwitch(text, options.violationClip);
 }
 
-// A height for a downscaled output: even, from minDownscaleHeight to the largest camera side.
-// Whether it is below the camera is checked when the camera is known.
-bool parseDownscaleHeight(const char* text, int& height) {
-    std::int64_t value{0};
-    if (!parseWhole(text, minDownscaleHeight, maxCameraSide, value) || value % 2 != 0) {
-        return false;
-    }
-    height = static_cast<int>(value);
-    return true;
-}
-
-bool setViolationImageDownscale(AppOptions& options, const char* text) {
-    return parseSwitch(text, options.violationImageDownscale);
-}
-
-bool setViolationImageHeight(AppOptions& options, const char* text) {
-    return parseDownscaleHeight(text, options.violationImageHeight);
-}
-
-bool setViolationClipDownscale(AppOptions& options, const char* text) {
-    return parseSwitch(text, options.violationClipDownscale);
-}
-
 // h265 or mp4, nothing else.
 bool parseFormat(const char* text, VideoFormat& format) {
     const std::optional<VideoFormat> parsed{parseVideoFormat(text)};
@@ -206,26 +198,6 @@ bool parseFormat(const char* text, VideoFormat& format) {
 
 bool setFileFormat(AppOptions& options, const char* text) {
     return parseFormat(text, options.fileFormat);
-}
-
-bool setViolationClipHeight(AppOptions& options, const char* text) {
-    return parseDownscaleHeight(text, options.violationClipHeight);
-}
-
-bool setArchiveDownscale(AppOptions& options, const char* text) {
-    return parseSwitch(text, options.archiveDownscale);
-}
-
-bool setArchiveHeight(AppOptions& options, const char* text) {
-    return parseDownscaleHeight(text, options.archiveHeight);
-}
-
-bool setSessionDownscale(AppOptions& options, const char* text) {
-    return parseSwitch(text, options.sessionDownscale);
-}
-
-bool setSessionHeight(AppOptions& options, const char* text) {
-    return parseDownscaleHeight(text, options.sessionHeight);
 }
 
 bool setClipPreSeconds(AppOptions& options, const char* text) {
@@ -270,29 +242,6 @@ bool setMinFreeGb(AppOptions& options, const char* text) {
         return false;
     }
     options.minFreeGb = value;
-    return true;
-}
-
-bool setSession(AppOptions& options, const char* text) {
-    const std::string_view value{text};
-    if (value != "true" && value != "false") {
-        return false;
-    }
-    options.session = value == "true";
-    return true;
-}
-
-bool setSessionOutputDir(AppOptions& options, const char* text) {
-    options.sessionDir = text;
-    return *text != '\0';
-}
-
-bool setSessionMinFreeGb(AppOptions& options, const char* text) {
-    double value{0.0};
-    if (!parseReal(text, 0.0, maxStorageGbLimit, value)) {
-        return false;
-    }
-    options.sessionMinFreeGb = value;
     return true;
 }
 
@@ -361,23 +310,23 @@ bool setArchiveKeepDays(AppOptions& options, const char* text) {
     return true;
 }
 
-bool setFrames(AppOptions& options, const char* text) {
+bool setMaxFrames(AppOptions& options, const char* text) {
     std::int64_t value{0};
     constexpr std::int64_t most{1'000'000'000'000};
     if (!parseWhole(text, 0, most, value)) {
         return false;
     }
-    options.frames = value;
+    options.maxFrames = value;
     return true;
 }
 
-bool setStatsSeconds(AppOptions& options, const char* text) {
+bool setLogEverySeconds(AppOptions& options, const char* text) {
     double value{0.0};
     constexpr double hour{3'600.0};
     if (!parseReal(text, std::nextafter(0.0, 1.0), hour, value)) {
         return false;
     }
-    options.statsSeconds = value;
+    options.logEverySeconds = value;
     return true;
 }
 
@@ -393,106 +342,86 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 44> flags{{
-    {"--model", setModel, "path of the .rknn model (required unless the config file gives it)",
-     JsonKind::String, "model"},
+constexpr std::array<Flag, 35> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
-    {"--input-source", setInputSource, "where the frames come from: camera or file (demo videos)",
-     JsonKind::String, "input.source"},
-    {"--input-path", setInputPath,
-     "with --input-source file: a .mp4 file, or a folder of them (in name order)", JsonKind::String,
-     "input.path"},
-    {"--node", setNode, "camera capture node", JsonKind::String, "camera.node"},
-    {"--width", setWidth, "camera frame width in pixels, even", JsonKind::Number, "camera.width"},
-    {"--height", setHeight, "camera frame height in pixels, even", JsonKind::Number,
-     "camera.height"},
-    {"--rotation", setRotation, "camera mounting, 0, 90, 180 or 270 degrees clockwise",
-     JsonKind::Number, "camera.rotation"},
-    {"--video-kbps", setVideoKbps, "video bitrate in kilobits per second", JsonKind::Number,
-     "encode.video_kbps"},
-    {"--jpeg-quality", setJpegQuality, "JPEG quality factor, 1 to 99", JsonKind::Number,
-     "encode.jpeg_quality"},
-    {"--file-format", setFileFormat,
-     "how the video files (clip, archive, session) are stored: h265 (the encoder's bytes) or mp4 "
-     "(fragmented MP4)",
-     JsonKind::String, "encode.file_format"},
+    {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
+     "source.type"},
+    {"--camera-node", setNode, "camera capture node", JsonKind::String, "source.camera.node"},
+    {"--camera-width", setWidth,
+     "frame width in pixels for camera and demo, a multiple of 16, 4:3 with the height",
+     JsonKind::Number, "source.camera.width"},
+    {"--camera-height", setHeight,
+     "frame height in pixels for camera and demo, a multiple of 16, 4:3 with the width",
+     JsonKind::Number, "source.camera.height"},
+    {"--camera-rotation", setRotation, "camera mounting, 0, 90, 180 or 270 degrees clockwise",
+     JsonKind::Number, "source.camera.rotation"},
+    {"--demo-path", setDemoPath,
+     "with --source demo: a .mp4 file, or a folder of them (in name order)", JsonKind::String,
+     "source.demo.path"},
+    {"--demo-output-dir", setDemoOutputDir, "folder of the demo output videos", JsonKind::String,
+     "source.demo.output_dir"},
+    {"--demo-min-free-gb", setDemoMinFreeGb,
+     "free gigabytes the demo output volume keeps, 0 to 100000", JsonKind::Number,
+     "source.demo.min_free_gb"},
+    {"--model", setModel, "path of the .rknn model (required unless the config file gives it)",
+     JsonKind::String, "model"},
     {"--hold-seconds", setHoldSeconds, "seconds before a violation is reported", JsonKind::Number,
      "rule.hold_seconds"},
     {"--gap-seconds", setGapSeconds, "seconds of break that do not end a violation",
      JsonKind::Number, "rule.gap_seconds"},
     {"--min-confidence", setMinConfidence, "lowest confidence of a NoHelmet or NoVest box, 0 to 1",
      JsonKind::Number, "rule.min_confidence"},
+    {"--video-kbps", setVideoKbps, "video bitrate in kilobits per second", JsonKind::Number,
+     "output.video_kbps"},
+    {"--jpeg-quality", setJpegQuality, "JPEG quality factor, 1 to 99", JsonKind::Number,
+     "output.jpeg_quality"},
+    {"--file-format", setFileFormat,
+     "how the video files (clip, archive, demo) are stored: h265 (the encoder's bytes) or mp4 "
+     "(fragmented MP4)",
+     JsonKind::String, "output.file_format"},
     {"--violation", setViolation, "save the violations as files, true or false", JsonKind::Boolean,
-     "violation.enabled"},
+     "output.violation.enabled"},
     {"--violation-output-dir", setViolationOutputDir, "folder of the violation files",
-     JsonKind::String, "violation.output_dir"},
-    {"--violation-image", setViolationImage, "save the two images of a violation, true or false",
-     JsonKind::Boolean, "violation.image.enabled"},
-    {"--violation-clip", setViolationClip, "save the video clip of a violation, true or false",
-     JsonKind::Boolean, "violation.clip.enabled"},
-    {"--violation-image-downscale", setViolationImageDownscale,
-     "scale the violation images down, true or false", JsonKind::Boolean,
-     "violation.image.downscale.enabled"},
-    {"--violation-image-downscale-height", setViolationImageHeight,
-     "height of the scaled violation images, even, 240 to 16384", JsonKind::Number,
-     "violation.image.downscale.height"},
-    {"--violation-clip-downscale", setViolationClipDownscale,
-     "scale the violation clips down, true or false", JsonKind::Boolean,
-     "violation.clip.downscale.enabled"},
-    {"--violation-clip-downscale-height", setViolationClipHeight,
-     "height of the scaled violation clips, even, 240 to 16384", JsonKind::Number,
-     "violation.clip.downscale.height"},
-    {"--violation-clip-pre-seconds", setClipPreSeconds,
-     "seconds of video kept before a violation, 0 to 60", JsonKind::Number,
-     "violation.clip.pre_seconds"},
-    {"--violation-clip-post-seconds", setClipPostSeconds,
-     "seconds of video after a violation, 0 to 60", JsonKind::Number,
-     "violation.clip.post_seconds"},
+     JsonKind::String, "output.violation.output_dir"},
     {"--max-storage-gb", setMaxStorageGb, "most gigabytes the violation folder may use",
-     JsonKind::Number, "violation.max_storage_gb"},
+     JsonKind::Number, "output.violation.max_storage_gb"},
     {"--keep-days", setKeepDays, "days a violation is kept, 1 to 3650", JsonKind::Number,
-     "violation.keep_days"},
+     "output.violation.keep_days"},
     {"--violation-min-free-gb", setMinFreeGb,
      "free gigabytes the violation volume keeps, 0 to 100000", JsonKind::Number,
-     "violation.min_free_gb"},
+     "output.violation.min_free_gb"},
+    {"--violation-image", setViolationImage, "save the two images of a violation, true or false",
+     JsonKind::Boolean, "output.violation.image"},
+    {"--violation-clip", setViolationClip, "save the video clip of a violation, true or false",
+     JsonKind::Boolean, "output.violation.clip.enabled"},
+    {"--violation-clip-pre-seconds", setClipPreSeconds,
+     "seconds of video kept before a violation, 0 to 60", JsonKind::Number,
+     "output.violation.clip.pre_seconds"},
+    {"--violation-clip-post-seconds", setClipPostSeconds,
+     "seconds of video after a violation, 0 to 60", JsonKind::Number,
+     "output.violation.clip.post_seconds"},
     {"--archive", setArchive, "archive the video in segment files, true or false",
-     JsonKind::Boolean, "archive.enabled"},
-    {"--archive-downscale", setArchiveDownscale, "scale the archive video down, true or false",
-     JsonKind::Boolean, "archive.downscale.enabled"},
-    {"--archive-downscale-height", setArchiveHeight,
-     "height of the scaled archive video, even, 240 to 16384", JsonKind::Number,
-     "archive.downscale.height"},
+     JsonKind::Boolean, "output.archive.enabled"},
     {"--archive-output-dir", setArchiveOutputDir, "folder of the archive", JsonKind::String,
-     "archive.output_dir"},
+     "output.archive.output_dir"},
     {"--archive-segment-seconds", setArchiveSegmentSeconds, "seconds of video in an archive file",
-     JsonKind::Number, "archive.segment_seconds"},
+     JsonKind::Number, "output.archive.segment_seconds"},
     {"--archive-max-storage-gb", setArchiveMaxStorageGb, "most gigabytes the archive may use",
-     JsonKind::Number, "archive.max_storage_gb"},
+     JsonKind::Number, "output.archive.max_storage_gb"},
     {"--archive-keep-days", setArchiveKeepDays, "days an archive file is kept, 1 to 3650",
-     JsonKind::Number, "archive.keep_days"},
+     JsonKind::Number, "output.archive.keep_days"},
     {"--archive-min-free-gb", setArchiveMinFreeGb,
      "free gigabytes the archive volume keeps, 0 to 100000", JsonKind::Number,
-     "archive.min_free_gb"},
-    {"--session", setSession, "write the video of the whole run to one file, true or false",
-     JsonKind::Boolean, "session.enabled"},
-    {"--session-downscale", setSessionDownscale, "scale the session video down, true or false",
-     JsonKind::Boolean, "session.downscale.enabled"},
-    {"--session-downscale-height", setSessionHeight,
-     "height of the scaled session video, even, 240 to 16384", JsonKind::Number,
-     "session.downscale.height"},
-    {"--session-output-dir", setSessionOutputDir, "folder of the session video", JsonKind::String,
-     "session.output_dir"},
-    {"--session-min-free-gb", setSessionMinFreeGb,
-     "free gigabytes the session volume keeps, 0 to 100000", JsonKind::Number,
-     "session.min_free_gb"},
+     "output.archive.min_free_gb"},
     {"--stream", setStream, "stream the video live over RTSP, true or false", JsonKind::Boolean,
-     "stream.enabled"},
+     "output.stream.enabled"},
     {"--stream-url", setStreamUrl, "RTSP address the stream is published to", JsonKind::String,
-     "stream.url"},
-    {"--frames", setFrames, "frames to process, 0 for no limit", JsonKind::Number, "run.frames"},
-    {"--stats-seconds", setStatsSeconds, "seconds between two lines of statistics",
-     JsonKind::Number, "run.stats_seconds"},
+     "output.stream.url"},
+    {"--max-frames", setMaxFrames, "frames to process, 0 for no limit", JsonKind::Number,
+     "run.max_frames"},
+    {"--log-every-seconds", setLogEverySeconds, "seconds between two lines of statistics",
+     JsonKind::Number, "run.log_every_seconds"},
 }};
 
 void logUsage(const char* program, const Logger& log) {
@@ -672,7 +601,7 @@ bool applyConfig(const FileText& file, const std::string& path, std::string_view
         result.storage.push_back(std::move(entry.value));
         // An empty model must stay empty so that setModel refuses it: joined, it would be the
         // folder.
-        if ((flag->path == modelKey || flag->path == inputPathKey) && !baseDir.empty() &&
+        if ((flag->path == modelKey || flag->path == demoPathKey) && !baseDir.empty() &&
             !result.storage.back().empty() && !isAbsolute(result.storage.back())) {
             std::string joined{baseDir};
             joined += '/';
@@ -721,26 +650,36 @@ bool loadConfig(const Scan& scan, std::string_view baseDir, ParseResult& result,
     return applyConfig(file, path, baseDir, result, log);
 }
 
-// The demo input: needs a path and the session (the output), and turns the violations off. false,
-// with the reason logged, when it cannot run.
+// The frame size, for camera and demo alike: given, and 4:3. false, with the reason logged.
+bool checkFrameSize(const AppOptions& options, const Logger& log) {
+    if (options.width == 0 || options.height == 0) {
+        log.error("the frame size is required: source.camera.width and source.camera.height "
+                  "(--camera-width, --camera-height), such as 2304 and 1728");
+        return false;
+    }
+    if (options.width * aspectHeight != options.height * aspectWidth) {
+        log.error("the frame size ", options.width, "x", options.height,
+                  " is not 4:3: source.camera.width * 3 must equal source.camera.height * 4, such "
+                  "as 2304x1728");
+        return false;
+    }
+    return true;
+}
+
+// The demo input: needs a path, and turns the violations off. false, with the reason logged, when
+// it cannot run.
 bool checkInput(AppOptions& options, const Logger& log) {
     if (options.inputSource == InputSource::Camera) {
         return true;
     }
-    if (options.inputPath.empty()) {
-        log.error("input.source is file but input.path is empty: give a .mp4 file or a folder "
-                  "(--input-path)");
+    if (options.demoPath.empty()) {
+        log.error("source.type is demo but source.demo.path is empty: give a .mp4 file or a folder "
+                  "(--demo-path)");
         return false;
     }
-    if (!options.session) {
-        log.error("input.source is file: the video goes to the session file, set session.enabled "
-                  "to true (--session true)");
-        return false;
-    }
-    // A video file is upright: camera.rotation is how the camera is mounted, and a 180 of the
-    // config would turn the demo upside down before the model.
-    log.info("input.source is file: camera.node, camera.width, camera.height and camera.rotation "
-             "are not used",
+    // A video file is upright: source.camera.rotation is how the camera is mounted, and a 180 of
+    // the config would turn the demo upside down before the model.
+    log.info("source.type is demo: source.camera.node and source.camera.rotation are not used",
              options.violation ? ", violation is turned off" : "");
     options.violation = false;
     options.rotation = Rotation::None;
@@ -782,6 +721,9 @@ ParseResult parseOptions(const std::vector<const char*>& args, std::string_view 
     if (result.options.modelPath.empty()) {
         log.error("a model is required: --model, or \"model\" in the config file");
         logUsage(program, log);
+        return result;
+    }
+    if (!checkFrameSize(result.options, log)) {
         return result;
     }
     // First: the demo turns the violations off, and the checks below only apply to what is on.

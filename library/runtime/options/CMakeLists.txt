@@ -6,14 +6,14 @@ target_link_libraries(input_videos_lib PUBLIC logger_lib)
 # Command line of the application. It reads the constants of the board libraries, so it is
 # cross-compile only.
 if(CMAKE_CROSSCOMPILING)
-    add_library(options_lib STATIC app_options.cpp output_plan.cpp)
+    add_library(options_lib STATIC app_options.cpp)
     target_include_directories(options_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(
         options_lib
         PUBLIC logger_lib
                input_videos_lib
                config_lib
-               letterbox_lib
+               geometry_lib
                jpeg_lib
                video_lib
                rule_lib

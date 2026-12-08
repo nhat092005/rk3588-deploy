@@ -1,7 +1,9 @@
 #include "camera.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <fstream>
+#include <numeric>
 #include <tuple>
 #include <utility>
 
@@ -22,6 +24,8 @@ constexpr double microsecondsPerSecond{1'000'000.0};
 constexpr unsigned int bitsPerByte{8};
 constexpr unsigned int byteMask{0xFF};
 constexpr int capsHexWidth{8};
+// Both sides of the ISP crop are a multiple of this, like the frame size of the options.
+constexpr std::int64_t cropStep{16};
 // V4L2 selection takes the single-planar capture type, also on a multi-planar node.
 constexpr v4l2_buf_type selectionType{V4L2_BUF_TYPE_VIDEO_CAPTURE};
 
@@ -75,15 +79,19 @@ bool writeCrop(int descriptor, const CropRect& rect) noexcept {
 
 // The largest area of `bounds` with the aspect ratio width:height, centred. Offsets and sizes
 // are even.
-CropRect centeredCrop(const CropRect& bounds, int width, int height) noexcept {
-    std::int64_t cropWidth{bounds.width};
-    std::int64_t cropHeight{cropWidth * height / width};
-    if (cropHeight > bounds.height) {
-        cropHeight = bounds.height;
-        cropWidth = cropHeight * width / height;
+// The largest crop of `bounds` with exactly the aspect ratio of width x height and both sides a
+// multiple of cropStep, centred, at an even place. 4224x3136 with 4:3 gives 4160x3120 at 32, 8.
+// Empty when not even one step of that ratio fits.
+std::optional<CropRect> centeredCrop(const CropRect& bounds, int width, int height) noexcept {
+    const int divisor{std::gcd(width, height)};
+    const std::int64_t blockWidth{static_cast<std::int64_t>(width / divisor) * cropStep};
+    const std::int64_t blockHeight{static_cast<std::int64_t>(height / divisor) * cropStep};
+    const std::int64_t blocks{std::min(bounds.width / blockWidth, bounds.height / blockHeight)};
+    if (blocks == 0) {
+        return std::nullopt;
     }
-    cropWidth -= cropWidth % 2;
-    cropHeight -= cropHeight % 2;
+    const std::int64_t cropWidth{blocks * blockWidth};
+    const std::int64_t cropHeight{blocks * blockHeight};
     std::int64_t left{bounds.left + (bounds.width - cropWidth) / 2};
     std::int64_t top{bounds.top + (bounds.height - cropHeight) / 2};
     left -= left % 2;
@@ -169,8 +177,8 @@ bool Camera::enumerateFormats() const noexcept {
     return true;
 }
 
-// Crop the ISP to the aspect ratio of the requested size, so it scales and does not stretch. The
-// original crop is kept for close().
+// Crop the ISP to the aspect ratio of the requested size, so it scales and does not stretch: the
+// largest such crop with sides a multiple of 16. The original crop is kept for close().
 bool Camera::setCrop(const CameraConfig& config) noexcept {
     if (config.width <= 0 || config.height <= 0) {
         log.error("bad size ", config.width, "x", config.height);
@@ -182,7 +190,18 @@ bool Camera::setCrop(const CameraConfig& config) noexcept {
         log.error("G_SELECTION failed: ", lastError());
         return false;
     }
-    const CropRect wanted{centeredCrop(*bounds, config.width, config.height)};
+    const std::optional<CropRect> fitted{centeredCrop(*bounds, config.width, config.height)};
+    if (!fitted) {
+        log.error("no crop of the sensor ", bounds->width, "x", bounds->height,
+                  " has the ratio of ", config.width, "x", config.height);
+        return false;
+    }
+    const CropRect wanted{*fitted};
+    if (config.width > wanted.width || config.height > wanted.height) {
+        log.error("the frame ", config.width, "x", config.height, " is larger than the crop ",
+                  wanted.width, "x", wanted.height, " of the sensor: the ISP only scales down");
+        return false;
+    }
     if (!writeCrop(device.get(), wanted)) {
         log.error("S_SELECTION failed: ", lastError());
         return false;
@@ -196,6 +215,8 @@ bool Camera::setCrop(const CameraConfig& config) noexcept {
         return false;
     }
     logCrop(log, "applied", *applied);
+    sensor = *bounds;
+    crop = *applied;
     if (*applied != wanted) {
         logCrop(log, "wanted", wanted);
         log.warn("driver changed the crop");
@@ -242,8 +263,9 @@ bool Camera::setFormat(const CameraConfig& config) noexcept {
         sizeImage.at(plane) = pix.plane_fmt[plane].sizeimage;
     }
     if (pix.width != width || pix.height != height) {
-        log.warn("driver changed size: asked ", width, "x", height, " got ", pix.width, "x",
-                 pix.height);
+        log.error("driver changed size: asked ", width, "x", height, " got ", pix.width, "x",
+                  pix.height);
+        return false;
     }
     const bool fullRange{pix.quantization == V4L2_QUANTIZATION_FULL_RANGE};
     log.info("  quantization ", fullRange ? "full range" : "limited or default");

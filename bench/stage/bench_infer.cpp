@@ -193,8 +193,10 @@ std::string resultJson(const Options& options, const NpuInfer& model, Result& re
     json.text(options.modelPath);
     json.key("cores");
     json.text(options.coresName);
-    json.key("input_side");
-    json.integer(model.inputSide());
+    json.key("input_width");
+    json.integer(model.inputSize().width);
+    json.key("input_height");
+    json.integer(model.inputSize().height);
     json.key("outputs");
     json.beginArray();
     for (std::size_t index{0}; index < model.outputCount(); ++index) {
@@ -256,8 +258,8 @@ int main(int argc, char** argv) {
         return exitFailure;
     }
     const FreqState before{readFreqState()};
-    log.info("model ", path, " input ", model->inputSide(), " cores ", options->coresName,
-             " runs=", options->runs, " warmup=", options->warmup,
+    log.info("model ", path, " input ", model->inputSize().width, "x", model->inputSize().height,
+             " cores ", options->coresName, " runs=", options->runs, " warmup=", options->warmup,
              " frequencies locked: ", before.locked ? "yes" : "no");
     for (int run{0}; run < options->warmup; ++run) {
         if (!model->run(*inputId)) {

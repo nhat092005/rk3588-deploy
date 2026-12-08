@@ -10,7 +10,7 @@
 
 #include <opencv2/core.hpp>
 
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "logger.h"
 #include "preprocess_method.h"
 #include "rga_overlay.h"

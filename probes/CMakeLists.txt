@@ -82,7 +82,7 @@ add_probe(
 )
 add_probe(
     stage
-    probe_letterbox
+    probe_preprocess
     LIBS
     camera_lib
     rga_lib

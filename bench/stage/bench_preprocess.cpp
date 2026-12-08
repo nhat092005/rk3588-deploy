@@ -1,18 +1,21 @@
-// Stage 1 bench: the preprocess job (rotate 180, scale to fit, NV12 to RGB, place into a padded
-// square image) on the CPU with OpenCV and on the RGA, synthetic frames, one table.
-// Usage: bench_preprocess [--size WxH] [--target N] [--pattern gradient|bars|noise] [--runs N]
+// Stage 1 bench: the preprocess job (rotate 180, scale to the model input, NV12 to RGB; the frame
+// has the proportions of the model input, so there is no padding) on the CPU with OpenCV and on
+// the RGA, synthetic frames, one table.
+// Usage: bench_preprocess [--size WxH] [--target WxH] [--pattern gradient|bars|noise] [--runs N]
 //                         [--warmup N] [--heap reserved|system] [--dump DIR]
 //                         [--sweep source|output|fps] [--seconds N] [--json FILE]
 //                         [--npu MODEL] [--npu-cores auto|012] [--input FILE.nv12]
 // The frame is NV12 in BT.601 full range, what the camera of the board reports: the RGA takes two
-// calls (colour conversion into a staging buffer, then scale and rotate), as in the application.
-// Defaults: 3840x2160 into 640x640, gradient, 300 runs after 30 warmup runs, the "reserved" heap
+// calls (scale and rotate in NV12, then the colour conversion at the model size), as in the
+// application. The CPU converts at the frame size, then scales and rotates (rk3588_common order).
+// Defaults: 2304x1728 into 768x576, gradient, 300 runs after 30 warmup runs, the "reserved" heap
 // (the RGA2 maps only memory below 4 GB). The run is meant for a board with the frequencies locked
 // (sh/env/lock_freq.sh): the bench does not lock them, it records their state in the JSON.
-// --sweep source measures the sizes 1280x720 to 7680x4320 into --target, --sweep output the sizes
-// 320 to 1024 from --size, --sweep fps paces the frames at 10, 30, 60, 120 FPS and as fast as
-// possible (--size into --target, --seconds per method, 10 by default; a frame that runs over the
-// period delays the next one). Without --sweep it measures the one point of --size and --target.
+// --sweep source measures the 4:3 sizes 1024x768 to 4160x3120 into --target, --sweep output the
+// 4:3 sizes 320x240 to 1024x768 from --size (both need a 4:3 --size or --target), --sweep fps paces
+// the frames at 10, 30, 60, 120 FPS and as fast as possible (--size into --target, --seconds per
+// method, 10 by default; a frame that runs over the period delays the next one). Without --sweep it
+// measures the one point of --size and --target.
 // --npu MODEL runs that .rknn model on the NPU in a thread meanwhile (back to back, --npu-cores
 // auto or 012), the "NPU running" background; without it the background is "rest".
 // Per method it prints the latency of one call (p50, p95, p99), the CPU time per frame of the
@@ -62,19 +65,19 @@
 
 namespace {
 constexpr int exitUsage{2};
-constexpr int defaultWidth{3840};
-constexpr int defaultHeight{2160};
+constexpr int defaultWidth{2304};
+constexpr int defaultHeight{1728};
 constexpr int defaultRuns{300};
 constexpr int defaultWarmup{30};
 constexpr int maxCount{100'000};
-// The model input of the measured models, the default of --target (not read from a model).
-constexpr int defaultTarget{640};
+// The model input of the deployed model, the default of --target (not read from a model).
+constexpr ImageSize defaultTarget{768, 576};
 constexpr int minTarget{16};
 constexpr int maxTarget{4096};
 constexpr int defaultSeconds{10};
 constexpr int maxSeconds{3600};
 constexpr double millisPerSecond{1000.0};
-constexpr int bigDifference{16}; // check_letterbox.py BIG_DIFF
+constexpr int bigDifference{16}; // check_preprocess.py BIG_DIFF
 constexpr double percentOf{100.0};
 constexpr int millisPrecision{3};
 
@@ -82,7 +85,7 @@ enum class Sweep : std::uint8_t { None, Source, Output, Fps };
 
 struct Options {
     ImageSize size{defaultWidth, defaultHeight};
-    int target{defaultTarget};
+    ImageSize target{defaultTarget};
     Sweep sweep{Sweep::None};
     Pattern pattern{Pattern::Gradient};
     bool patternGiven{false};
@@ -97,18 +100,19 @@ struct Options {
     std::string_view jsonPath; // empty: no JSON file
 };
 
-// The values of the sweeps (ADR section 6): every one is a multiple of 16, the width alignment of
-// an RGB888 RGA buffer.
+// The values of the sweeps, all 4:3 like the camera chain: every width is a multiple of 16, the
+// width alignment of an NV12 RGA buffer. 4160x3120 is the crop of the sensor.
 constexpr std::array<ImageSize, 6> sourceSweep{
-    {{1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {4224, 2376}, {7680, 4320}}};
-constexpr std::array<int, 6> outputSweep{320, 416, 512, 640, 800, 1024};
+    {{1024, 768}, {1152, 864}, {1536, 1152}, {2304, 1728}, {3072, 2304}, {4160, 3120}}};
+constexpr std::array<ImageSize, 6> outputSweep{
+    {{320, 240}, {512, 384}, {640, 480}, {768, 576}, {896, 672}, {1024, 768}}};
 // Frames per second, 0 is as fast as possible.
 constexpr std::array<int, 5> fpsSweep{10, 30, 60, 120, 0};
 
 // One source size and target size to measure.
 struct Point {
     ImageSize source;
-    int target{0};
+    ImageSize target;
     std::optional<int> fps; // empty: calls back to back
 };
 
@@ -190,9 +194,10 @@ bool applyOption(Options& options, const Argument& argument) noexcept {
         return size.has_value();
     }
     if (name == "--target") {
-        const std::optional<int> target{readInt(value)};
+        const std::optional<ImageSize> target{readSize(value)};
         options.target = target.value_or(options.target);
-        return target.has_value() && *target >= minTarget && *target <= maxTarget;
+        const auto inRange{[](int side) { return side >= minTarget && side <= maxTarget; }};
+        return target.has_value() && inRange(target->width) && inRange(target->height);
     }
     if (name == "--json") {
         options.jsonPath = value;
@@ -232,7 +237,7 @@ std::optional<Options> parseOptions(const std::vector<const char*>& args, const 
     for (std::size_t index{1}; index < args.size(); index += 2) {
         const std::string_view name{args.at(index)};
         if (index + 1 >= args.size() || !applyOption(options, Argument{name, args.at(index + 1)})) {
-            log.error("usage: bench_preprocess [--size WxH] [--target N] ",
+            log.error("usage: bench_preprocess [--size WxH] [--target WxH] ",
                       "[--pattern gradient|bars|noise] [--runs N] [--warmup N] ",
                       "[--heap reserved|system] [--dump DIR] [--sweep source|output|fps] ",
                       "[--seconds N] [--json FILE] [--npu MODEL] [--npu-cores auto|012] ",
@@ -264,7 +269,7 @@ std::vector<Point> pointsOf(const Options& options) {
         }
         break;
     case Sweep::Output:
-        for (const int target : outputSweep) {
+        for (const ImageSize target : outputSweep) {
             points.push_back(Point{options.size, target, std::nullopt});
         }
         break;
@@ -368,10 +373,7 @@ NpuMeasurement npuAlone(NpuLoad& npu, int seconds) {
 // of the process and the busy share of all the cores are taken over the whole window.
 std::optional<Measurement> measure(PreprocessMethod& method, const Options& options,
                                    const Point& point, NpuLoad* npu) {
-    const std::optional<int> threads{method.prepare()};
-    if (!threads) {
-        return std::nullopt;
-    }
+    const int threads{method.prepare()};
     for (int run{0}; run < options.warmup; ++run) {
         if (!method.run()) {
             return std::nullopt;
@@ -394,7 +396,7 @@ std::optional<Measurement> measure(PreprocessMethod& method, const Options& opti
     }
     const int frames{static_cast<int>(calls.samples.size())};
     Measurement result{};
-    result.threads = *threads;
+    result.threads = threads;
     result.cpuMsPerFrame = cpuTotal / frames;
     result.systemCpuPercent = busyPercent(systemStart, systemEnd);
     if (point.fps) {
@@ -483,8 +485,8 @@ std::vector<std::string> buildFacts() {
 PointResult measurePoint(const Point& point, const Options& options, NpuLoad* npu,
                          const Logger& log) {
     PointResult result{point.source, point.target, point.fps, {}, {}};
-    log.info("point: frame ", point.source.width, "x", point.source.height, " into ", point.target,
-             "x", point.target, " ",
+    log.info("point: frame ", point.source.width, "x", point.source.height, " into ",
+             point.target.width, "x", point.target.height, " ",
              options.inputPath.empty() ? "pattern=" + std::string{patternName(options.pattern)}
                                        : "input=" + std::string{options.inputPath},
              " heap=", options.heap, " warmup=", options.warmup);

@@ -7,7 +7,7 @@
 
 #include <opencv2/core.hpp>
 
-#include "letterbox_layout.h"
+#include "image_size.h"
 
 /**
  * @brief The picture of a synthetic frame. The time of every method here is data-independent, so

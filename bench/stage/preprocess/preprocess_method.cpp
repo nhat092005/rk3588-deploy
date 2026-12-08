@@ -13,7 +13,6 @@
 #include "im2d.hpp"
 
 namespace {
-constexpr int paddingValue{114}; // rk3588_common.model_io, the value RgaLetterbox pads with
 constexpr int cpuThreads{8};
 constexpr int channels{3};
 constexpr int strideAlignment{16};
@@ -22,8 +21,9 @@ constexpr int evenMask{1};
 constexpr int nv12Numerator{3};
 constexpr int nv12Denominator{2};
 
-std::size_t targetBytes(int targetSize) noexcept {
-    return static_cast<std::size_t>(targetSize) * static_cast<std::size_t>(targetSize) * channels;
+std::size_t targetBytes(ImageSize target) noexcept {
+    return static_cast<std::size_t>(target.width) * static_cast<std::size_t>(target.height) *
+           channels;
 }
 
 // A refusal of the driver: every status of a failed improcess call except a lack of memory. An
@@ -220,15 +220,17 @@ std::optional<SourceFrame> loadSourceFrame(const std::string& path, ImageSize si
 }
 
 std::optional<PreprocessMethod> PreprocessMethod::create(MethodKind kind, SourceFrame& source,
-                                                         int targetSize, const Logger& log) {
-    // The rotation by 180 degrees keeps the size, so the layout is that of the source.
-    const std::optional<LetterboxLayout> layout{letterboxLayout(source.size, targetSize)};
-    if (!layout) {
-        log.error("no letterbox layout for ", source.size.width, "x", source.size.height);
+                                                         ImageSize target, const Logger& log) {
+    // The rotation by 180 degrees keeps the size: the frame must have the proportions of the
+    // target, as in the application (RgaPreprocess refuses anything else).
+    if (target.width <= 0 || target.height <= 0 ||
+        static_cast<long long>(source.size.width) * target.height !=
+            static_cast<long long>(target.width) * source.size.height) {
+        log.error("the frame ", source.size.width, "x", source.size.height,
+                  " has not the proportions of the target ", target.width, "x", target.height);
         return std::nullopt;
     }
-    std::optional<DmaBuf> buffer{
-        DmaBuf::allocate(DmaBufConfig{lowHeap, targetBytes(targetSize)}, log)};
+    std::optional<DmaBuf> buffer{DmaBuf::allocate(DmaBufConfig{lowHeap, targetBytes(target)}, log)};
     if (!buffer) {
         return std::nullopt;
     }
@@ -239,31 +241,28 @@ std::optional<PreprocessMethod> PreprocessMethod::create(MethodKind kind, Source
     PreprocessMethod built{kind, source, std::move(*buffer), std::move(*image)};
     // cv::Mat is built with parentheses everywhere: with braces, three ints (rows, columns, type)
     // select the initializer_list constructor and make a 3 x 1 matrix of ints.
-    built.targetView = cv::Mat(targetSize, targetSize, CV_8UC3, built.target.data());
+    built.targetView = cv::Mat(target.height, target.width, CV_8UC3, built.target.data());
     if (isCpu(kind)) {
-        const ImageSize scaled{layout->scaled};
         built.threads = threadsOf(kind);
         built.frameView =
             cv::Mat(nv12Rows(source.size.height), source.size.width, CV_8UC1, source.buffer.data(),
                     static_cast<std::size_t>(source.size.width));
         built.lumaView = built.frameView.rowRange(0, source.size.height);
         built.chromaView = built.frameView.rowRange(source.size.height, built.frameView.rows);
-        built.placed =
-            built.targetView(cv::Rect{layout->left, layout->top, scaled.width, scaled.height});
-        built.smallRgb = cv::Mat(scaled.height, scaled.width, CV_8UC3);
+        built.smallRgb = cv::Mat(target.height, target.width, CV_8UC3);
         built.fullRgb = cv::Mat(source.size.height, source.size.width, CV_8UC3);
         return std::optional<PreprocessMethod>{std::move(built)};
     }
     // The camera reports full range, so the application passes fullRange = true.
-    const LetterboxConfig config{source.size, source.size.width, targetSize, Rotation::Rotate180,
-                                 true};
+    PreprocessConfig config{source.size, source.size.width, 0, target, Rotation::Rotate180};
+    config.fullRange = true;
     if (kind == MethodKind::RgaAuto) {
-        built.kernelChoice = RgaLetterbox::create(config, log);
+        built.kernelChoice = RgaPreprocess::create(config, log);
         if (!built.kernelChoice) {
             return std::nullopt;
         }
     } else {
-        built.forcedCore = RgaForcedLetterbox::create(config, coreOf(kind), log);
+        built.forcedCore = RgaForcedPreprocess::create(config, coreOf(kind), log);
         if (!built.forcedCore) {
             return std::nullopt;
         }
@@ -271,24 +270,10 @@ std::optional<PreprocessMethod> PreprocessMethod::create(MethodKind kind, Source
     return std::optional<PreprocessMethod>{std::move(built)};
 }
 
-std::optional<int> PreprocessMethod::prepare() noexcept {
+int PreprocessMethod::prepare() noexcept {
     if (isCpu(method)) {
         cv::setNumThreads(threads);
-        const cv::Scalar padding{paddingValue, paddingValue, paddingValue};
-        targetView.setTo(padding);
-        if (!target.endCpuAccess()) {
-            return std::nullopt;
-        }
         return cv::getNumThreads();
-    }
-    bool padded{false};
-    if (kernelChoice) {
-        padded = kernelChoice->fillPadding(targetImage);
-    } else if (forcedCore) {
-        padded = forcedCore->fillPadding(targetImage);
-    }
-    if (!padded) {
-        return std::nullopt;
     }
     return 1;
 }
@@ -316,8 +301,8 @@ bool PreprocessMethod::runCpu() {
         convertRows(lumaView, chromaView, fullRgb, rows);
     });
     cv::resize(fullRgb, smallRgb, smallRgb.size(), 0.0, 0.0, cv::INTER_LINEAR);
-    // Same size and type as `placed`, so the rotation writes into the target.
-    cv::rotate(smallRgb, placed, cv::ROTATE_180);
+    // Same size and type as the target, so the rotation writes into it.
+    cv::rotate(smallRgb, targetView, cv::ROTATE_180);
     // A device reads the target next: push the CPU writes out.
     return target.endCpuAccess();
 }
@@ -330,9 +315,9 @@ Failure PreprocessMethod::failure() const {
     }
     if (kernelChoice) {
         return Failure{MethodStatus::Failed,
-                       "RgaLetterbox::run returned false, the library logged the reason"};
+                       "RgaPreprocess::run returned false, the library logged the reason"};
     }
-    return Failure{MethodStatus::Failed, "CPU path: padding or cache sync failed"};
+    return Failure{MethodStatus::Failed, "CPU path: cache sync failed"};
 }
 
 bool PreprocessMethod::copyOutput(cv::Mat& out) const {

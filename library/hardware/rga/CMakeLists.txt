@@ -1,7 +1,7 @@
-# Letterbox geometry: plain C++, builds on the PC.
-add_library(letterbox_lib STATIC letterbox_layout.cpp box_mapper.cpp rotation.cpp)
+# Image geometry: plain C++, builds on the PC.
+add_library(geometry_lib STATIC box_mapper.cpp rotation.cpp)
 
-target_include_directories(letterbox_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(geometry_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 # RGA wrapper: links the board library, so it is cross-compile only.
 if(CMAKE_CROSSCOMPILING)
@@ -11,7 +11,7 @@ if(CMAKE_CROSSCOMPILING)
         rga_lib
         PUBLIC logger_lib
                dmabuf_lib
-               letterbox_lib
+               geometry_lib
                label_lib
                rockchip::rga
     )

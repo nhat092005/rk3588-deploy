@@ -8,7 +8,7 @@
 
 #include "draw_method.h"
 #include "freq_state.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "timing.h"
 
 /** @brief How the frame of one method differs from the frame of the reference method (R2). */

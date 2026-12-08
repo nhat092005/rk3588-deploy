@@ -1,6 +1,7 @@
 #ifndef POSTPROCESS_H
 #define POSTPROCESS_H
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -15,7 +16,7 @@ constexpr float defaultIouThreshold{0.7F};
 /** @brief Most detections returned, `MAX_DET` of rk3588_common.model_io. */
 constexpr std::size_t maxDetections{300};
 
-/** @brief One detected object, in pixels of the image that was letterboxed. */
+/** @brief One detected object, in pixels of the upright frame (SourceMapping). */
 struct Detection {
     float left{0.0F};
     float top{0.0F};
@@ -27,16 +28,25 @@ struct Detection {
     int classId{0};
 };
 
-/** @brief Layout of the model output and the thresholds. */
+/** @brief Number of outputs of a split head: box and class for each of the strides 8, 16, 32. */
+constexpr std::size_t splitOutputCount{6};
+
+/** @brief Layout of the model output and the thresholds.
+ *
+ * The model has a split head: six outputs, box then class for the strides 8, 16 and 32. Box
+ * {1, 4, H/s, W/s} as left, top, right and bottom distances in grid cells (reg_max 1, no DFL),
+ * class {1, classCount, H/s, W/s} as logits, H x W the model input. The decode runs on the CPU, as
+ * rk3588_common.model_io.decode_split.
+ */
 struct PostprocessConfig {
-    /** Number of classes: the output has 4 + classCount channels. */
+    /** Number of classes. */
     std::size_t classCount{0};
-    /** Number of anchors of the output (8400 for a 640 input), at most 30000. */
+    /** Number of anchors of the three levels (9072 for 768x576), at most 30000. */
     std::size_t anchorCount{0};
-    /** Side of the model input in pixels, the factor of normalised boxes. Above 0, no default. */
-    int modelSize{0};
-    /** Whether the boxes are divided by the model input size (INT8 Ultralytics export). */
-    bool normalizedBoxes{false};
+    /** Width of the model input in pixels, a multiple of 32. Above 0, no default. */
+    int modelWidth{0};
+    /** Height of the model input in pixels, a multiple of 32. Above 0, no default. */
+    int modelHeight{0};
     /** Candidates need a confidence above this. */
     float confThreshold{defaultConfThreshold};
     /** A box is suppressed when its IoU with a better box of the same class is above this. */
@@ -44,62 +54,61 @@ struct PostprocessConfig {
 };
 
 /**
- * @brief The output layout of a YOLOv8 head, read from the shapes the model declares.
- * @param inputSide Side of the square model input in pixels, a multiple of 32.
- * @param outputDims Shape of output 0, {1, 4 + classCount, anchorCount}.
- * @return A config with classCount, anchorCount and modelSize set (the other fields stay at their
- *         defaults), or empty when the shape is not a YOLOv8 head for that input: the anchors of
- *         the strides 8, 16 and 32 are (S/8)^2 + (S/16)^2 + (S/32)^2, which is 8400 for 640 and
- *         18900 for 960.
+ * @brief The output layout of a model, read from the shapes of all its outputs.
+ * @param width Width of the model input in pixels, a multiple of 32.
+ * @param height Height of the model input in pixels, a multiple of 32.
+ * @param outputDims Shape of every output, in output order.
+ * @return A config with classCount, anchorCount, modelWidth and modelHeight set, or empty when the
+ *         shapes are not a split head for that input: exactly six outputs, box then class per
+ *         stride, 4 box channels (a DFL head with 64 is refused), the same class count at each
+ *         stride.
  */
-std::optional<PostprocessConfig> postprocessConfigOf(int inputSide,
-                                                     const std::vector<std::uint32_t>& outputDims);
+std::optional<PostprocessConfig>
+headConfigOf(int width, int height, const std::vector<std::vector<std::uint32_t>>& outputDims);
 
-/** @brief How the letterboxed model input maps back to the image that was letterboxed. */
+/** @brief The six outputs of a split head, in output order. */
+using SplitOutputs = std::array<const std::vector<float>*, splitOutputCount>;
+
+/** @brief How the model input maps back to the upright frame. The model input is the whole frame
+ *         scaled down (RgaPreprocess), so one scale does it, with no padding. */
 struct SourceMapping {
-    /** Scale from the image to the model input (LetterboxLayout::gain). */
-    double gain{1.0};
-    /** Padding left of the image in the model input, in pixels. */
-    int left{0};
-    /** Padding above the image in the model input, in pixels. */
-    int top{0};
-    /** Width of the image in pixels, boxes are clipped to it. */
+    /** Frame width over model width, for example 3 for 2304x1728 and 768x576. */
+    double scale{1.0};
+    /** Width of the frame in pixels, boxes are clipped to it. */
     int width{0};
-    /** Height of the image in pixels, boxes are clipped to it. */
+    /** Height of the frame in pixels, boxes are clipped to it. */
     int height{0};
 };
 
 /**
- * @brief Turns the raw output of a YOLO model into detections: confidence threshold, per class
- *        NMS, scaling back to the letterboxed image. The same numbers as
- *        rk3588_common.model_io.postprocess. All storage is allocated by create(): process()
- *        allocates nothing. Move-only through its members.
+ * @brief Turns the six raw outputs of a split head into detections: decode, confidence threshold,
+ *        per class NMS, scaling back to the frame. The same numbers as
+ *        rk3588_common.model_io.postprocess_raw(split=True). All storage is allocated by create():
+ *        process() allocates nothing. Move-only through its members.
  */
 class Postprocessor {
 public:
     /**
      * @brief Checks the configuration and allocates the work buffers.
      * @param config Output layout and thresholds. classCount and anchorCount above 0, anchorCount
-     *        at most 30000 (MAX_NMS), modelSize above 0.
+     *        at most 30000 (MAX_NMS), modelWidth and modelHeight above 0 and multiples of 32.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The postprocessor, or empty when the configuration is invalid, which is logged.
      */
     static std::optional<Postprocessor> create(const PostprocessConfig& config, const Logger& log);
 
     /**
-     * @brief Decodes one output tensor.
-     * @param output Floats laid out as [4 + classCount][anchorCount]: channels x, y, w, h, then one
-     *        score per class, as NpuInfer::output(0) returns them.
-     * @param mapping Letterbox of the image that was run through the model.
-     * @return false when output has not exactly (4 + classCount) * anchorCount values, which is
-     *         logged. The detections are then empty.
+     * @brief Decodes the six outputs of one frame.
+     * @param outputs The outputs as NpuInfer::output(0) to output(5) return them.
+     * @param mapping From the model input to the frame.
+     * @return false when an output is missing or has the wrong size, which is logged. The
+     *         detections are then empty.
      *
      * At most maxDetections detections, best confidence first. Among equal confidences the
      * earlier anchor comes first. INT8 scores tie often, and numpy's argsort leaves the order of
      * ties open, so the Python result is only reproduced where ties do not decide the outcome.
      */
-    [[nodiscard]] bool process(const std::vector<float>& output,
-                               const SourceMapping& mapping) noexcept;
+    [[nodiscard]] bool process(const SplitOutputs& outputs, const SourceMapping& mapping) noexcept;
 
     /** @brief The detections of the last process(), valid until the next call. */
     const std::vector<Detection>& detections() const noexcept {
@@ -118,7 +127,8 @@ private:
 
     Postprocessor(const PostprocessConfig& config, Logger logger);
 
-    void collectCandidates(const std::vector<float>& output) noexcept;
+    void collectCandidates(const SplitOutputs& outputs) noexcept;
+    void rank(std::size_t count) noexcept;
     void suppress() noexcept;
     void mapToImage(const SourceMapping& mapping) noexcept;
 

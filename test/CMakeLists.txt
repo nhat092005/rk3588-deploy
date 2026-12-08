@@ -2,14 +2,13 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.
 
 # Tests of the RGA and NPU wrappers need the board libraries: cross-compile only.
 set(BOARD_ONLY_TESTS
-    test_rga_letterbox
+    test_rga_preprocess
     test_rga_snapshot
     test_rga_overlay
     test_rga_labels
     test_jpeg_encoder
     test_video_encoder
     test_app_options
-    test_output_plan
     test_mp4_writer
     test_npu_infer
 )
@@ -51,7 +50,7 @@ foreach(TEST_SRC ${TEST_SOURCES})
         ${TEST_NAME}
         PRIVATE logger_lib
                 dmabuf_lib
-                letterbox_lib
+                geometry_lib
                 frame_source_lib
                 label_lib
                 process_lib

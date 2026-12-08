@@ -172,8 +172,7 @@ struct FileSource::State {
 
 void FileSource::State::notify() const noexcept {
     // The counter only has to be non-zero: a full counter is as good.
-    const std::uint64_t one{1};
-    (void)::write(event.get(), &one, sizeof one);
+    (void)::eventfd_write(event.get(), 1);
 }
 
 void FileSource::State::fail(const std::string& why) {
@@ -690,8 +689,8 @@ WaitStatus FileSource::waitFrame(const StopSignal& stop) const noexcept {
         if ((descriptors.at(1).revents & POLLIN) != 0) {
             return WaitStatus::Stopped;
         }
-        std::uint64_t counter{0};
-        (void)::read(source.event.get(), &counter, sizeof counter);
+        eventfd_t counter{0};
+        (void)::eventfd_read(source.event.get(), &counter);
     }
 }
 

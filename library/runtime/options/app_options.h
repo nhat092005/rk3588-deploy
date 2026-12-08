@@ -21,9 +21,7 @@
 
 /** @brief Defaults of the options that no library owns. */
 constexpr std::string_view defaultCameraNode{"/dev/video11"};
-constexpr int defaultCameraWidth{3840};
-constexpr int defaultCameraHeight{2160};
-constexpr double defaultStatsSeconds{1.0};
+constexpr double defaultLogEverySeconds{1.0};
 /** @brief Seconds of video kept before and recorded after a violation. */
 constexpr double defaultClipPreSeconds{5.0};
 constexpr double defaultClipPostSeconds{5.0};
@@ -38,19 +36,19 @@ constexpr int maxKeepDays{3650};
 constexpr double defaultMinFreeGb{static_cast<double>(defaultMinFreeBytes) / bytesPerGigabyte};
 constexpr double defaultArchiveMinFreeGb{static_cast<double>(defaultArchiveMinFreeBytes) /
                                          bytesPerGigabyte};
-constexpr double defaultSessionMinFreeGb{static_cast<double>(defaultSessionMinFreeBytes) /
-                                         bytesPerGigabyte};
+constexpr double defaultDemoMinFreeGb{static_cast<double>(defaultSessionMinFreeBytes) /
+                                      bytesPerGigabyte};
 /** @brief Largest camera side accepted, in pixels. */
 constexpr int maxCameraSide{16'384};
-/** @brief Smallest height of a downscaled output, and the heights that are set when it is turned
- *         on without one: images 720, video 1080. */
-constexpr int minDownscaleHeight{240};
-constexpr int defaultImageDownscaleHeight{720};
-constexpr int defaultVideoDownscaleHeight{1080};
+/** @brief Both sides of the camera size are a multiple of this, for the encoders and the RGA. */
+constexpr int cameraSideStep{16};
+/** @brief The camera size is 4:3: width * aspectHeight == height * aspectWidth. */
+constexpr int aspectWidth{4};
+constexpr int aspectHeight{3};
 
 /** @brief Where the frames come from: the camera, or the .mp4 videos of a file or a folder (the
  *         demo). */
-enum class InputSource : std::uint8_t { Camera, File };
+enum class InputSource : std::uint8_t { Camera, Demo };
 
 /** @brief Where the default config file is, below the folder of the application (see parseOptions).
  */
@@ -64,17 +62,23 @@ struct AppOptions {
     /** The config file to read instead of the default one. Empty: the default file, if it exists.
      */
     std::string_view configPath;
-    /** Where the frames come from. With File, `inputPath` is a video file or a folder of them (the
-     *  Pipeline takes one video file: the app runs the videos of a folder one after the other, and
-     *  the session file is named after the video), and
-     *  the camera options are not used: a video file is upright, so `rotation` is set to None. The
-     *  run needs the session on (it is the output), and the violations are turned off. */
+    /** Where the frames come from. With Demo, `demoPath` is a video file or a folder of them (the
+     *  Pipeline takes one video file: the app runs the videos of a folder one after the other), the
+     *  video of each goes to `demoOutputDir` named after it, a video file is upright, so `rotation`
+     *  is set to None, and the violations are turned off. */
     InputSource inputSource{InputSource::Camera};
-    std::string_view inputPath;
-    /** Camera capture node and the frame size to ask for. */
+    std::string_view demoPath;
+    /** Folder of the demo videos, never cleaned; a file stops growing when the volume has less
+     *  than demoMinFreeGb free. */
+    std::string_view demoOutputDir{defaultSessionRoot};
+    double demoMinFreeGb{defaultDemoMinFreeGb};
+    /** Camera capture node. */
     std::string_view cameraNode{defaultCameraNode};
-    int width{defaultCameraWidth};
-    int height{defaultCameraHeight};
+    /** Size of the frame for camera and demo alike: what the ISP gives and what every output
+     *  stores. Required (0 until set): 4:3, both sides a multiple of cameraSideStep. A demo video
+     *  must have this size. */
+    int width{0};
+    int height{0};
     /** How the camera is mounted. */
     Rotation rotation{Rotation::None};
     /** Violations as files, on unless --violation false is given. Off: the rule and the boxes in
@@ -84,12 +88,6 @@ struct AppOptions {
      *  only event.json. They do nothing while `violation` is off. */
     bool violationImage{true};
     bool violationClip{true};
-    /** Smaller images and clips: with the switch on, the file is scaled to this height (the width
-     *  keeps the proportions), and a clip is encoded again at that size. */
-    bool violationImageDownscale{false};
-    int violationImageHeight{defaultImageDownscaleHeight};
-    bool violationClipDownscale{false};
-    int violationClipHeight{defaultVideoDownscaleHeight};
     /** Folder of the violation files. */
     std::string_view outputDir{defaultViolationRoot};
     /** Video bitrate in kilobits per second and JPEG quality factor. */
@@ -128,26 +126,14 @@ struct AppOptions {
     /** The same for the volume of the archive. Keep it above the one of the violations, so that
      *  the video is trimmed before a violation is. */
     double archiveMinFreeGb{defaultArchiveMinFreeGb};
-    /** The archive video scaled to this height when the switch is on. */
-    bool archiveDownscale{false};
-    int archiveHeight{defaultVideoDownscaleHeight};
-    /** Video of the whole run in one file, off unless --session true is given: the file goes to
-     *  sessionDir, is never removed, and stops growing when the volume has less than
-     *  sessionMinFreeGb free. */
-    bool session{false};
-    std::string_view sessionDir{defaultSessionRoot};
-    double sessionMinFreeGb{defaultSessionMinFreeGb};
-    /** The session video scaled to this height when the switch is on. */
-    bool sessionDownscale{false};
-    int sessionHeight{defaultVideoDownscaleHeight};
     /** Live stream of the video, off unless --stream true is given: ffmpeg publishes it to
      *  streamUrl (an RTSP server such as MediaMTX must listen there). */
     bool stream{false};
     std::string_view streamUrl{defaultStreamUrl};
     /** Frames to process, 0 for no limit (until SIGINT or SIGTERM). */
-    std::int64_t frames{0};
+    std::int64_t maxFrames{0};
     /** Seconds between two lines of statistics. */
-    double statsSeconds{defaultStatsSeconds};
+    double logEverySeconds{defaultLogEverySeconds};
 };
 
 /** @brief What parseOptions found. */
@@ -179,37 +165,34 @@ struct ParseResult {
  * @param args The command line from commandLine(), the first entry is the program name.
  * @param baseDir The folder of the application (`.../deploy`, see executableBaseDirectory()), or
  *        empty for none. The default config file is `<baseDir>/resource/config/app_config.json`,
- *        read when it exists, and a relative `model` in a config file is relative to `baseDir`.
+ *        read when it exists, and a relative `model` or `source.demo.path` in a config file is
+ *        relative to `baseDir`.
  * @param log Logger that receives the usage text and the reason of a failure.
  * @return Run with the options, Help when `--help` is among the arguments (the usage was logged),
  *         or Invalid on an unknown flag or key, a missing or bad value, a config file that cannot
- *         be read or is not valid, or a missing model (the reason was logged).
+ *         be read or is not valid, a missing model or camera size, or a camera size that is not
+ *         4:3 (the reason was logged).
  *
  * The command line is `--name value` pairs in any order (a flag given twice keeps its last
  * value), `--config <file>` to read another config file (it must exist), and `--help`. The flags:
- * --model, --input-source (camera or file), --input-path, --node, --width, --height, --rotation,
- * --video-kbps, --jpeg-quality, --file-format (h265 or mp4), --hold-seconds,
- * --gap-seconds, --min-confidence, --violation (true or false), --violation-output-dir,
+ * --source (camera or demo), --camera-node, --camera-width, --camera-height, --camera-rotation,
+ * --demo-path, --demo-output-dir, --demo-min-free-gb, --model, --hold-seconds, --gap-seconds,
+ * --min-confidence, --video-kbps, --jpeg-quality, --file-format (h265 or mp4), --violation (true
+ * or false), --violation-output-dir, --max-storage-gb, --keep-days, --violation-min-free-gb,
  * --violation-image (true or false), --violation-clip (true or false),
- * --violation-clip-pre-seconds, --violation-clip-post-seconds, --violation-image-downscale (true or
- * false), --violation-image-downscale-height, --violation-clip-downscale,
- * --violation-clip-downscale-height, --max-storage-gb,
- * --keep-days, --violation-min-free-gb,
- * --archive (true or false),
+ * --violation-clip-pre-seconds, --violation-clip-post-seconds, --archive (true or false),
  * --archive-output-dir, --archive-segment-seconds, --archive-max-storage-gb, --archive-keep-days,
- * --archive-min-free-gb, --archive-downscale, --archive-downscale-height,
- * --session (true or false), --session-output-dir, --session-min-free-gb, --session-downscale,
- * --session-downscale-height,
- * --stream (true or false), --stream-url, --frames, --stats-seconds.
+ * --archive-min-free-gb, --stream (true or false), --stream-url, --max-frames,
+ * --log-every-seconds.
  *
- * The config file is one JSON object: `model` at the top and the other options in groups
- * (`input`, `camera`, `encode`, `rule`, `violation`, `archive`, `session`, `stream`, `run`;
- * `violation` holds the groups `image` and `clip`, and these, `archive` and `session` a group
- * `downscale`), for example
- * `{"model": "m.rknn", "camera": {"width": 3840}, "archive": {"enabled": true}}`. Every key is
- * optional. A key has the kind of value of its flag (`width` is a number, `node` a string,
- * `archive.enabled` true or false) and the same range. The place of each key is in the table of
- * flags in app_options.cpp.
+ * The config file is one JSON object in the order of the data: `source` (`type`, the groups
+ * `camera` and `demo`), `model`, `classes`, `rule`, `output` (`video_kbps`, `jpeg_quality`,
+ * `file_format` and the groups `violation`, which holds the group `clip`, `archive` and `stream`)
+ * and `run`, for example
+ * `{"model": "m.rknn", "source": {"camera": {"width": 2304, "height": 1728}}}`. Every key but
+ * the model and the camera size is optional. A key has the kind of value of its flag (`width` is a
+ * number, `node` a string, `output.archive.enabled` true or false) and the same range. The place
+ * of each key is in the table of flags in app_options.cpp.
  */
 ParseResult parseOptions(const std::vector<const char*>& args, std::string_view baseDir,
                          const Logger& log);

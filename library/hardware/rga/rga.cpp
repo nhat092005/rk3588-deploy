@@ -5,11 +5,7 @@
 #include "im2d.hpp"
 
 namespace {
-constexpr int paddingGray{114};
 constexpr int noFence{-1};
-constexpr std::size_t rgbChannels{3};
-constexpr int opaqueAlpha{0xFF};
-constexpr int channelBits{8};
 
 // The RGA transform flag of a rotation, 0 for none.
 int rotationFlag(Rotation rotation) noexcept {
@@ -38,12 +34,6 @@ constexpr std::size_t nv12Denominator{2};
 constexpr int evenMask{1};
 // The RGA wants the width stride of an NV12 image to be a multiple of 16.
 constexpr int strideAlignment{16};
-
-// 0xAARRGGBB with all colour channels equal.
-constexpr int grayColor(int level) noexcept {
-    return (opaqueAlpha << (3 * channelBits)) | (level << (2 * channelBits)) |
-           (level << channelBits) | level;
-}
 } // namespace
 
 std::optional<RgaImage> RgaImage::import(const DmaBuf& buffer, const Logger& log) {
@@ -88,103 +78,93 @@ int sourceRows(int verticalStride, int height) noexcept {
 }
 } // namespace
 
-std::optional<RgaLetterbox> RgaLetterbox::create(const LetterboxConfig& config, const Logger& log) {
-    if (config.sourceStride < config.source.width ||
-        sourceRows(config.sourceVerticalStride, config.source.height) < config.source.height) {
+namespace {
+// The imcvtcolor mode of a source: only imcvtcolor honours it.
+int yuvMode(bool fullRange, ColorMatrix matrix) noexcept {
+    if (fullRange) {
+        return IM_YUV_TO_RGB_BT601_FULL;
+    }
+    return matrix == ColorMatrix::Bt709 ? IM_YUV_TO_RGB_BT709_LIMIT : IM_YUV_TO_RGB_BT601_LIMIT;
+}
+
+// NV12 width stride for the RGA: the width rounded up to a multiple of 16.
+int nv12Stride(int width) noexcept {
+    return (width + strideAlignment - 1) / strideAlignment * strideAlignment;
+}
+} // namespace
+
+std::optional<RgaPreprocess> RgaPreprocess::create(const PreprocessConfig& config,
+                                                   const Logger& log) {
+    const ImageSize& size{config.source};
+    const ImageSize& target{config.target};
+    if (size.width <= 0 || size.height <= 0 || target.width <= 0 || target.height <= 0 ||
+        ((size.width | size.height | target.width | target.height) & evenMask) != 0) {
+        log.error("bad preprocess size: frame ", size.width, "x", size.height, " model ",
+                  target.width, "x", target.height, " (both above 0 and even)");
+        return std::nullopt;
+    }
+    if (config.sourceStride < size.width ||
+        sourceRows(config.sourceVerticalStride, size.height) < size.height) {
         log.error("stride ", config.sourceStride, " x ",
-                  sourceRows(config.sourceVerticalStride, config.source.height),
-                  " is shorter than the frame ", config.source.width, " x ", config.source.height);
+                  sourceRows(config.sourceVerticalStride, size.height),
+                  " is shorter than the frame ", size.width, " x ", size.height);
         return std::nullopt;
     }
     if (config.fullRange && config.matrix == ColorMatrix::Bt709) {
         log.error("the RGA has no BT.709 full range matrix");
         return std::nullopt;
     }
-    const std::optional<LetterboxLayout> layout{
-        letterboxLayout(rotatedSize(config.source, config.rotation), config.targetSize)};
-    if (!layout) {
-        log.error("bad letterbox size: source ", config.source.width, "x", config.source.height,
-                  " target ", config.targetSize);
+    const ImageSize rotated{rotatedSize(size, config.rotation)};
+    const auto rotatedWide{static_cast<long long>(rotated.width) * target.height};
+    const auto targetWide{static_cast<long long>(target.width) * rotated.height};
+    if (rotatedWide != targetWide || rotated.width < target.width) {
+        log.error("the frame ", rotated.width, "x", rotated.height,
+                  " (after the rotation) must have the proportions of the model input ",
+                  target.width, "x", target.height, " and be at least as large");
         return std::nullopt;
     }
-    log.info("letterbox ", config.source.width, "x", config.source.height, " -> ",
-             layout->scaled.width, "x", layout->scaled.height, " at left=", layout->left,
-             " top=", layout->top, " in ", config.targetSize, "x", config.targetSize);
-    std::optional<DmaBuf> staging;
-    std::optional<RgaImage> stagingImage;
-    if (config.fullRange || config.matrix == ColorMatrix::Bt709) {
-        const std::size_t bytes{static_cast<std::size_t>(config.source.width) *
-                                static_cast<std::size_t>(config.source.height) * rgbChannels};
-        staging = DmaBuf::allocate(DmaBufConfig{defaultHeap, bytes}, log);
-        if (!staging) {
-            return std::nullopt;
-        }
-        stagingImage = RgaImage::import(*staging, log);
-        if (!stagingImage) {
-            return std::nullopt;
-        }
+    const std::size_t bytes{static_cast<std::size_t>(nv12Stride(target.width)) *
+                            static_cast<std::size_t>(target.height) * nv12Numerator /
+                            nv12Denominator};
+    // The RGA2 maps only memory below 4 GB (see lowHeap): the small image is on that heap so that
+    // either core can do both calls.
+    std::optional<DmaBuf> small{DmaBuf::allocate(DmaBufConfig{lowHeap, bytes}, log)};
+    if (!small) {
+        return std::nullopt;
     }
-    return std::optional<RgaLetterbox>{
-        RgaLetterbox{config, *layout, log, std::move(staging), std::move(stagingImage)}};
+    std::optional<RgaImage> smallImage{RgaImage::import(*small, log)};
+    if (!smallImage) {
+        return std::nullopt;
+    }
+    return std::optional<RgaPreprocess>{
+        RgaPreprocess{config, log, std::move(*small), std::move(*smallImage)}};
 }
 
-bool RgaLetterbox::fillPadding(const RgaImage& target) const noexcept {
-    const rga_buffer_t image{wrapbuffer_handle(target.handle(), settings.targetSize,
-                                               settings.targetSize, RK_FORMAT_RGB_888)};
-    const im_rect whole{0, 0, settings.targetSize, settings.targetSize};
-    const IM_STATUS status{imfill_t(image, whole, grayColor(paddingGray), 1)};
-    if (status != IM_STATUS_SUCCESS) {
-        log.error("imfill: ", imStrError_t(status));
-        return false;
-    }
-    return true;
-}
-
-bool RgaLetterbox::convertToRgb(const RgaImage& source, const RgaImage& staged) const noexcept {
+bool RgaPreprocess::run(const RgaImage& source, const RgaImage& target) const noexcept {
+    const ImageSize& size{settings.source};
+    const ImageSize& model{settings.target};
     const rga_buffer_t input{wrapbuffer_handle(
-        source.handle(), settings.source.width, settings.source.height, RK_FORMAT_YCbCr_420_SP,
-        settings.sourceStride, sourceRows(settings.sourceVerticalStride, settings.source.height))};
-    const rga_buffer_t output{wrapbuffer_handle(staged.handle(), settings.source.width,
-                                                settings.source.height, RK_FORMAT_RGB_888)};
-    // Measured on the board: only imcvtcolor honours the colour space, improcess always decodes
-    // YUV as BT.601 limited range.
-    const int mode{settings.fullRange ? IM_YUV_TO_RGB_BT601_FULL : IM_YUV_TO_RGB_BT709_LIMIT};
-    const IM_STATUS status{
-        imcvtcolor(input, output, RK_FORMAT_YCbCr_420_SP, RK_FORMAT_RGB_888, mode, 1)};
-    if (status != IM_STATUS_SUCCESS) {
-        log.error("imcvtcolor: ", imStrError_t(status));
-        return false;
-    }
-    return true;
-}
-
-bool RgaLetterbox::run(const RgaImage& source, const RgaImage& target) const noexcept {
-    // A BT.601 limited range source is converted by the improcess call below; a full range or
-    // BT.709 one is converted into the staging buffer first and read from there.
-    rga_buffer_t input{};
-    if (stagingImage) {
-        if (!convertToRgb(source, *stagingImage)) {
-            return false;
-        }
-        input = wrapbuffer_handle(stagingImage->handle(), settings.source.width,
-                                  settings.source.height, RK_FORMAT_RGB_888);
-    } else {
-        input =
-            wrapbuffer_handle(source.handle(), settings.source.width, settings.source.height,
-                              RK_FORMAT_YCbCr_420_SP, settings.sourceStride,
-                              sourceRows(settings.sourceVerticalStride, settings.source.height));
-    }
-    const rga_buffer_t output{wrapbuffer_handle(target.handle(), settings.targetSize,
-                                                settings.targetSize, RK_FORMAT_RGB_888)};
+        source.handle(), size.width, size.height, RK_FORMAT_YCbCr_420_SP, settings.sourceStride,
+        sourceRows(settings.sourceVerticalStride, size.height))};
+    const rga_buffer_t scaled{wrapbuffer_handle(smallImage.handle(), model.width, model.height,
+                                                RK_FORMAT_YCbCr_420_SP, nv12Stride(model.width),
+                                                model.height)};
+    const rga_buffer_t output{
+        wrapbuffer_handle(target.handle(), model.width, model.height, RK_FORMAT_RGB_888)};
     const rga_buffer_t noPattern{};
-    const im_rect sourceRect{0, 0, settings.source.width, settings.source.height};
-    const im_rect targetRect{placement.left, placement.top, placement.scaled.width,
-                             placement.scaled.height};
+    const im_rect sourceRect{0, 0, size.width, size.height};
+    const im_rect targetRect{0, 0, model.width, model.height};
     const im_rect noRect{};
-    const IM_STATUS status{improcess(input, output, noPattern, sourceRect, targetRect, noRect,
-                                     rotationFlag(settings.rotation) | IM_SYNC)};
+    IM_STATUS status{improcess(input, scaled, noPattern, sourceRect, targetRect, noRect,
+                               rotationFlag(settings.rotation) | IM_SYNC)};
     if (status != IM_STATUS_SUCCESS) {
         log.error("improcess: ", imStrError_t(status));
+        return false;
+    }
+    status = imcvtcolor(scaled, output, RK_FORMAT_YCbCr_420_SP, RK_FORMAT_RGB_888,
+                        yuvMode(settings.fullRange, settings.matrix), 1);
+    if (status != IM_STATUS_SUCCESS) {
+        log.error("imcvtcolor: ", imStrError_t(status));
         return false;
     }
     return true;
