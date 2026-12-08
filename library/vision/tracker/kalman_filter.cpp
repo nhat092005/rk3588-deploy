@@ -7,15 +7,19 @@ namespace kalman {
 namespace {
 constexpr double positionWeight{1.0 / 20.0};
 constexpr double velocityWeight{1.0 / 160.0};
-// Standard deviations that do not depend on the height.
-constexpr double aspectProcessNoise{1e-2};
-constexpr double aspectVelocityProcessNoise{1e-5};
-constexpr double aspectMeasurementNoise{1e-1};
 // Initial covariance factors.
 constexpr double initialPositionFactor{2.0};
 constexpr double initialVelocityFactor{10.0};
 
 using Matrix = std::array<double, stateSize * stateSize>;
+using Deviation = std::array<double, stateSize>;
+
+// Standard deviations of the 8 state values: x and w scale with the width, y and h with the
+// height, `position` for the box and `velocity` for its speed.
+Deviation deviationOf(double width, double height, double position, double velocity) noexcept {
+    return Deviation{position * width, position * height, position * width, position * height,
+                     velocity * width, velocity * height, velocity * width, velocity * height};
+}
 using Projection = std::array<double, measurementSize * measurementSize>;
 
 double& at(Matrix& matrix, std::size_t row, std::size_t column) noexcept {
@@ -84,15 +88,12 @@ void solveProjected(Projection projected, Rhs& rhs) noexcept {
 
 KalmanState initiate(const Measurement& measurement) noexcept {
     KalmanState state;
-    const double height{measurement[3]};
     for (std::size_t i = 0; i < measurementSize; ++i) {
         state.mean[i] = measurement[i];
     }
-    const double position{initialPositionFactor * positionWeight * height};
-    const double velocity{initialVelocityFactor * velocityWeight * height};
-    const std::array<double, stateSize> deviation{
-        position, position, aspectProcessNoise,         position,
-        velocity, velocity, aspectVelocityProcessNoise, velocity};
+    const Deviation deviation{deviationOf(measurement[2], measurement[3],
+                                          initialPositionFactor * positionWeight,
+                                          initialVelocityFactor * velocityWeight)};
     for (std::size_t i = 0; i < stateSize; ++i) {
         at(state.covariance, i, i) = deviation[i] * deviation[i];
     }
@@ -100,12 +101,8 @@ KalmanState initiate(const Measurement& measurement) noexcept {
 }
 
 void predict(KalmanState& state) noexcept {
-    const double height{state.mean[3]};
-    const double position{positionWeight * height};
-    const double velocity{velocityWeight * height};
-    const std::array<double, stateSize> deviation{
-        position, position, aspectProcessNoise,         position,
-        velocity, velocity, aspectVelocityProcessNoise, velocity};
+    const Deviation deviation{
+        deviationOf(state.mean[2], state.mean[3], positionWeight, velocityWeight)};
 
     // mean = F * mean with F = [[I, I], [0, I]].
     for (std::size_t i = 0; i < measurementSize; ++i) {
@@ -137,10 +134,9 @@ void predict(KalmanState& state) noexcept {
 }
 
 void update(KalmanState& state, const Measurement& measurement) noexcept {
-    // project: the measurement noise is relative to the height of the predicted box.
-    const double position{positionWeight * state.mean[3]};
-    const std::array<double, measurementSize> deviation{position, position, aspectMeasurementNoise,
-                                                        position};
+    // project: the measurement noise is relative to the size of the predicted box.
+    const Deviation deviation{
+        deviationOf(state.mean[2], state.mean[3], positionWeight, velocityWeight)};
     Projection projected{};
     for (std::size_t row = 0; row < measurementSize; ++row) {
         for (std::size_t column = 0; column < measurementSize; ++column) {

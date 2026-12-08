@@ -101,10 +101,12 @@ struct AppOptions {
      *  count of the model must match (checked when the model is loaded). */
     ClassMap classes{defaultClassMap()};
     /** Violation rule: seconds before a violation is reported, seconds of break that do not end
-     *  it, and the lowest confidence of a head or body box (Helmet, NoHelmet, Vest, NoVest...) to
-     *  be seen by PartState and drawn. */
+     *  it, seconds after a report in which the same person is not reported again, and the lowest
+     *  confidence of a head or body box (Helmet, NoHelmet, Vest, NoVest...) to be seen by
+     *  PartState and drawn. */
     double holdSeconds{defaultHoldSeconds};
     double gapSeconds{defaultGapSeconds};
+    double cooldownSeconds{defaultCooldownSeconds};
     float minConfidence{defaultPartConfidence};
     /** Seconds of video before and after a violation in its clip, at least one above 0 while the
      *  clip is on. */
@@ -178,8 +180,9 @@ struct ParseResult {
  * value), `--config <file>` to read another config file (it must exist), and `--help`. The flags:
  * --source (camera or demo), --camera-node, --camera-width, --camera-height, --camera-rotation,
  * --demo-path, --demo-output-dir, --demo-min-free-gb, --model, --hold-seconds, --gap-seconds,
- * --min-confidence, --video-kbps, --jpeg-quality, --file-format (h265 or mp4), --violation (true
- * or false), --violation-output-dir, --max-storage-gb, --keep-days, --violation-min-free-gb,
+ * --cooldown-seconds, --min-confidence, --video-kbps, --jpeg-quality, --file-format (h265 or mp4),
+ * --violation (true or false), --violation-output-dir, --max-storage-gb, --keep-days,
+ * --violation-min-free-gb,
  * --violation-image (true or false), --violation-clip (true or false),
  * --violation-clip-pre-seconds, --violation-clip-post-seconds, --archive (true or false),
  * --archive-output-dir, --archive-segment-seconds, --archive-max-storage-gb, --archive-keep-days,

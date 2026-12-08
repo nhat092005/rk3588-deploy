@@ -21,10 +21,7 @@ constexpr int defaultBodyNoVestClass{2};
 /** @brief A part box needs at least this confidence to be seen. */
 constexpr float defaultPartConfidence{0.25F};
 /** @brief Time constant of the class vote, margin a new class needs over the shown one, time
- *         constant of the box and time a part stays shown after its last box. Chosen by the user on
- *         2026-12-07 from the layer 2 study (tmp/01_research/2026-12-07_layer2-state): on the four
- *         demo videos the class changes 3.3 and 4.9 times per track minute (head, body) instead of
- *         14.5 and 14.3, a change is shown 0.48 s later (median, worst video). */
+ *         constant of the box and time a part stays shown after its last box. */
 constexpr double defaultClassSeconds{0.33};
 constexpr float defaultClassMargin{0.1F};
 constexpr double defaultBoxSeconds{0.1};

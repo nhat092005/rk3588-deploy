@@ -27,6 +27,7 @@ constexpr int modelHeight{split_fixture::modelHeight};
 constexpr std::size_t anchorCount{9072};
 constexpr float boxTolerance{1e-3F}; // pixels
 constexpr float scoreTolerance{1e-6F};
+constexpr float fixtureIouThreshold{0.7F};
 
 PostprocessConfig fixtureConfig() {
     PostprocessConfig config{};
@@ -34,6 +35,8 @@ PostprocessConfig fixtureConfig() {
     config.anchorCount = anchorCount;
     config.modelWidth = modelWidth;
     config.modelHeight = modelHeight;
+    // The fixture was made with an NMS IoU of 0.7.
+    config.iouThreshold = fixtureIouThreshold;
     return config;
 }
 

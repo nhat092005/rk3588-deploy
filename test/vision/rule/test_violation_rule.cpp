@@ -91,6 +91,13 @@ ViolationRule makeRule(const Logger& log, const ViolationConfig& config = {}) {
     return std::move(*rule);
 }
 
+// The default configuration without the cooldown.
+ViolationConfig noCooldown() {
+    ViolationConfig config;
+    config.cooldownSeconds = 0.0;
+    return config;
+}
+
 // The reports of frames 0 to `frames` of the same persons and parts.
 std::vector<ViolationEvent> runFrames(ViolationRule& rule,
                                       const std::vector<TrackedObject>& persons,
@@ -243,8 +250,8 @@ void checkGap(Check& check, const Logger& log) {
     const std::vector<double> again{reportTimes(restarted, times)};
     check.expect(again.size() == 1 && again[0] == longBreak + holdTime, "a longer break restarts");
 
-    // After a report the same violation is not reported again, a new one is.
-    ViolationRule twice{makeRule(log)};
+    // After a report the same violation is not reported again, a new one is (no cooldown).
+    ViolationRule twice{makeRule(log, noCooldown())};
     times = frameTimes(0.0, episodeFrames);
     for (const double seconds : frameTimes(secondStart, episodeFrames)) {
         times.push_back(seconds);
@@ -263,7 +270,7 @@ void checkResend(Check& check, const Logger& log) {
     const std::vector<TrackedObject> persons{person(firstPerson)};
     const std::vector<PersonParts> violating{shows(noHelmetClass)};
     const std::vector<PersonParts> none{PersonParts{}};
-    ViolationRule rule{makeRule(log)};
+    ViolationRule rule{makeRule(log, noCooldown())};
     const std::vector<ViolationEvent> first{runFrames(rule, persons, violating, holdFrames)};
     check.expect(first.size() == 1 && !first.front().resent, "resend: the first report is new");
     check.expect(!rule.resend(secondPerson) && rule.unsentCount() == 1,
@@ -338,6 +345,55 @@ void checkCapacity(Check& check, const Logger& log) {
     check.expect(rule.overflowCount() == 2, "persons beyond the capacity are counted");
 }
 
+// A track reported is not reported again within the cooldown: its next violation is followed
+// (violating) but silent; after the cooldown it is reported; another track is not held back; a
+// resend still goes out.
+void checkCooldown(Check& check, const Logger& log) {
+    constexpr double secondStart{10.0};
+    constexpr double thirdStart{holdTime + defaultCooldownSeconds};
+    constexpr int episodeFrames{6};
+    ViolationRule rule{makeRule(log)};
+    std::vector<double> times{frameTimes(0.0, episodeFrames)};
+    for (const double seconds : frameTimes(secondStart, episodeFrames)) {
+        times.push_back(seconds);
+    }
+    for (const double seconds : frameTimes(thirdStart, episodeFrames)) {
+        times.push_back(seconds);
+    }
+    const std::vector<double> reported{reportTimes(rule, times)};
+    check.expect(reported.size() == 2 && reported[0] == holdTime &&
+                     reported[1] == thirdStart + holdTime,
+                 "cooldown: a violation within it is silent, the one after it is reported");
+
+    ViolationRule silent{makeRule(log)};
+    const std::vector<TrackedObject> persons{person(firstPerson)};
+    const std::vector<PersonParts> violating{shows(noHelmetClass)};
+    (void)runFrames(silent, persons, violating, holdFrames);
+    (void)silent.update(secondStart, {}, {});
+    for (const double seconds : frameTimes(secondStart + step, holdFrames + 1)) {
+        check.expect(silent.update(seconds, persons, violating).empty(),
+                     "cooldown: no report within it");
+    }
+    check.expect(silent.isViolating(firstPerson), "cooldown: the silent violation is violating");
+    check.expect(silent.resend(firstPerson), "cooldown: a resend is accepted");
+    const std::vector<ViolationEvent> resent{
+        silent.update(secondStart + (step * (holdFrames + 2)), persons, violating)};
+    check.expect(resent.size() == 1 && resent.front().resent, "cooldown: a resend goes out");
+
+    ViolationRule two{makeRule(log)};
+    (void)runFrames(two, persons, violating, holdFrames);
+    const std::vector<TrackedObject> both{person(firstPerson),
+                                          person(secondPerson, personRight, personRight + 1)};
+    const std::vector<PersonParts> bothViolating{shows(noHelmetClass), shows(noHelmetClass)};
+    std::vector<ViolationEvent> other;
+    for (const double seconds : frameTimes(secondStart, holdFrames + 1)) {
+        const std::vector<ViolationEvent>& events{two.update(seconds, both, bothViolating)};
+        other.insert(other.end(), events.begin(), events.end());
+    }
+    check.expect(other.size() == 1 && other.front().trackId == secondPerson,
+                 "cooldown: another track is reported");
+}
+
 void checkConfig(Check& check, const Logger& log) {
     ViolationConfig bad;
     bad.noVestClasses = bad.noHelmetClasses;
@@ -357,6 +413,9 @@ void checkConfig(Check& check, const Logger& log) {
     bad = ViolationConfig{};
     bad.capacity = 0;
     check.expect(!ViolationRule::create(bad, log), "zero capacity refused");
+    bad = ViolationConfig{};
+    bad.cooldownSeconds = -1.0;
+    check.expect(!ViolationRule::create(bad, log), "negative cooldown refused");
 }
 } // namespace
 
@@ -370,6 +429,7 @@ int main() {
     checkViolating(check, log);
     checkGap(check, log);
     checkResend(check, log);
+    checkCooldown(check, log);
     checkPersons(check, log);
     checkCapacity(check, log);
     checkConfig(check, log);

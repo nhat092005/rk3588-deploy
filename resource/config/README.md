@@ -52,6 +52,7 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `classes` | none | the 6 classes below | list of `{name, role}`, see Classes |
 | `rule.hold_seconds` | `--hold-seconds` | 1.0 | number, above 0 to 86400 |
 | `rule.gap_seconds` | `--gap-seconds` | 0.5 | number, 0 to 86400 |
+| `rule.cooldown_seconds` | `--cooldown-seconds` | 60.0 | number, 0 to 86400 (0: off), seconds after a report in which the same person (track) is not reported again |
 | `rule.min_confidence` | `--min-confidence` | 0.25 | number, 0 to 1, lowest confidence of a head or body box (seen and drawn) |
 | `output.video_kbps` | `--video-kbps` | 20000 | number, 1 to 200000 |
 | `output.jpeg_quality` | `--jpeg-quality` | 90 | number, 1 to 99 |
