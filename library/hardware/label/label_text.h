@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string_view>
 
-#include "box_mapper.h"
+#include "pixel_box.h"
 #include "image_size.h"
 
 /** @brief The 8x16 font is drawn this many times larger, so a character is 24 x 48 pixels. */

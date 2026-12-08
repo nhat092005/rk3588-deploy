@@ -1,5 +1,5 @@
 # Image geometry: plain C++, builds on the PC.
-add_library(geometry_lib STATIC box_mapper.cpp rotation.cpp)
+add_library(geometry_lib STATIC rotation.cpp)
 
 target_include_directories(geometry_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
