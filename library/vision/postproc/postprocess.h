@@ -91,7 +91,9 @@ public:
     /**
      * @brief Checks the configuration and allocates the work buffers.
      * @param config Output layout and thresholds. classCount and anchorCount above 0, anchorCount
-     *        at most 30000 (MAX_NMS), modelWidth and modelHeight above 0 and multiples of 32.
+     *        at most 30000 (MAX_NMS) and equal to the cells of the three strides of the input,
+     *        modelWidth and modelHeight above 0 and multiples of 32 (headConfigOf() gives such a
+     *        config).
      * @param log Logger that the object keeps for the rest of its life.
      * @return The postprocessor, or empty when the configuration is invalid, which is logged.
      */

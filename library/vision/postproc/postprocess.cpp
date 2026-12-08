@@ -33,6 +33,16 @@ bool validInput(int width, int height) noexcept {
         [](int side) { return side > 0 && static_cast<std::size_t>(side) % strideMax == 0; }};
     return fits(width) && fits(height);
 }
+
+// Cells of the three levels for a valid input: the anchors that collectCandidates() walks.
+std::size_t anchorsOf(int width, int height) noexcept {
+    std::size_t anchors{0};
+    for (const std::size_t stride : headStrides) {
+        anchors += (static_cast<std::size_t>(height) / stride) *
+                   (static_cast<std::size_t>(width) / stride);
+    }
+    return anchors;
+}
 } // namespace
 
 std::optional<PostprocessConfig>
@@ -47,7 +57,7 @@ headConfigOf(int width, int height, const std::vector<std::vector<std::uint32_t>
         const std::size_t rows{static_cast<std::size_t>(height) / headStrides[level]};
         const std::size_t columns{static_cast<std::size_t>(width) / headStrides[level]};
         if (!isLevel(outputDims[2 * level], boxChannels, rows, columns) ||
-            !isLevel(outputDims[2 * level + 1], classes, rows, columns)) {
+            !isLevel(outputDims[(2 * level) + 1], classes, rows, columns)) {
             return std::nullopt;
         }
         anchors += rows * columns;
@@ -69,7 +79,8 @@ std::optional<Postprocessor> Postprocessor::create(const PostprocessConfig& conf
                                                    const Logger& log) {
     if (config.classCount == 0 || config.anchorCount == 0 ||
         config.anchorCount > maxNmsCandidates ||
-        !validInput(config.modelWidth, config.modelHeight)) {
+        !validInput(config.modelWidth, config.modelHeight) ||
+        config.anchorCount != anchorsOf(config.modelWidth, config.modelHeight)) {
         log.error("bad postprocess config: classes=", config.classCount,
                   " anchors=", config.anchorCount, " model ", config.modelWidth, "x",
                   config.modelHeight);
@@ -85,7 +96,7 @@ bool Postprocessor::process(const SplitOutputs& outputs, const SourceMapping& ma
             static_cast<std::size_t>(settings.modelHeight) / headStrides[level] *
             (static_cast<std::size_t>(settings.modelWidth) / headStrides[level])};
         const std::vector<float>* box{outputs[2 * level]};
-        const std::vector<float>* scores{outputs[2 * level + 1]};
+        const std::vector<float>* scores{outputs[(2 * level) + 1]};
         if (box == nullptr || scores == nullptr || box->size() != boxChannels * cells ||
             scores->size() != settings.classCount * cells) {
             log.error("split output of stride ", headStrides[level], " has a wrong size");
@@ -107,7 +118,7 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
     std::size_t count{0};
     for (std::size_t level{0}; level < std::size(headStrides); ++level) {
         const std::vector<float>& box{*outputs[2 * level]};
-        const std::vector<float>& scores{*outputs[2 * level + 1]};
+        const std::vector<float>& scores{*outputs[(2 * level) + 1]};
         const std::size_t columns{static_cast<std::size_t>(settings.modelWidth) /
                                   headStrides[level]};
         const std::size_t cells{static_cast<std::size_t>(settings.modelHeight) /
@@ -117,7 +128,7 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
             float bestLogit{scores[cell]};
             int bestClass{0};
             for (std::size_t cls{1}; cls < settings.classCount; ++cls) {
-                const float logit{scores[cls * cells + cell]};
+                const float logit{scores[(cls * cells) + cell]};
                 if (logit > bestLogit) {
                     bestLogit = logit;
                     bestClass = static_cast<int>(cls);
@@ -133,8 +144,8 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
             const float anchorY{static_cast<float>(row) + cellCentre};
             const float left{anchorX - box[cell]};
             const float top{anchorY - box[cells + cell]};
-            const float right{anchorX + box[2 * cells + cell]};
-            const float bottom{anchorY + box[3 * cells + cell]};
+            const float right{anchorX + box[(2 * cells) + cell]};
+            const float bottom{anchorY + box[(3 * cells) + cell]};
             const float centerX{(left + right) / half * stride};
             const float centerY{(top + bottom) / half * stride};
             const float width{(right - left) * stride};

@@ -7,7 +7,7 @@
 #include <optional>
 #include <vector>
 
-#include "box_mapper.h"
+#include "pixel_box.h"
 #include "image_size.h"
 #include "logger.h"
 #include "rga.h"
@@ -94,7 +94,7 @@ struct OverlayConfig {
 
 /** @brief One box to draw. */
 struct OverlayBox {
-    /** The box in the pixels of the target image (BoxMapper::toImage). */
+    /** The box in the pixels of the target image. */
     PixelBox box;
     /** Class index of the detection. */
     int classId{0};

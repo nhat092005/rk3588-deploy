@@ -20,7 +20,7 @@
 | `frame` | `FrameSource`, the interface of the frames of the pipeline, and `ColorMatrix` |
 | `camera` | V4L2 capture into DMA-BUFs (a `FrameSource`) |
 | `decode` | `FileSource`: H.264 and H.265 video file, libavformat and the MPP decoder, into DMA-BUFs (a `FrameSource`) |
-| `rga` | Preprocess (model input), rotation, `BoxMapper`, `RgaOverlay` (outlines), `RgaLabels` (text) |
+| `rga` | Preprocess (model input), rotation, `PixelBox`, `RgaOverlay` (outlines), `RgaLabels` (text) |
 | `label` | 8x16 font, label bitmap and placement |
 | `npu` | RKNN model, zero-copy input from a `DmaBuf` |
 | `mpp` | `MppSource`: a DMA-BUF imported into MPP |
