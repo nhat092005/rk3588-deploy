@@ -11,8 +11,9 @@
 
 /** @brief Default confidence threshold, `CONF` of rk3588_common.model_io. */
 constexpr float defaultConfThreshold{0.25F};
-/** @brief Default IoU threshold of the NMS, `IOU` of rk3588_common.model_io. */
-constexpr float defaultIouThreshold{0.7F};
+/** @brief Default IoU threshold of the NMS. Below 0.7 so that one person keeps fewer double
+ *         Person boxes, which split its track. */
+constexpr float defaultIouThreshold{0.6F};
 /** @brief Most detections returned, `MAX_DET` of rk3588_common.model_io. */
 constexpr std::size_t maxDetections{300};
 

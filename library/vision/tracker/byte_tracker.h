@@ -24,7 +24,8 @@ constexpr double defaultMatchThreshold{0.8};
 /** @brief Most tracks (confirmed, unconfirmed and lost) kept at once. */
 constexpr std::size_t defaultTrackCapacity{128};
 
-/** @brief Thresholds of ByteTrack. The defaults are the values of Ultralytics bytetrack.yaml. */
+/** @brief Thresholds of the tracker. The defaults are the values of Ultralytics botsort.yaml (the
+ *         same as bytetrack.yaml). */
 struct ByteTrackerConfig {
     float highThreshold{defaultTrackHighThreshold};
     float lowThreshold{defaultTrackLowThreshold};
@@ -59,13 +60,15 @@ struct TrackedObject {
 struct TrackerState;
 
 /**
- * @brief ByteTrack, a port of `BYTETracker` of Ultralytics 8.4.154 (AGPL-3.0) without ReID and
- *        camera motion compensation: a Kalman filter per track, a first matching of the tracks
- *        with the high score detections, a second matching of the remaining tracks with the low
- *        score ones, a third of the unconfirmed tracks, new tracks from what is left. Matching
- *        uses LapSolver, so the identifiers equal the Python ones. It does not look at the
- *        class of a detection. Move-only. All storage is allocated by create(): update()
- *        allocates nothing.
+ * @brief BoT-SORT without ReID and camera motion compensation, a port of `BOTSORT` of
+ *        Ultralytics 8.4.154 (AGPL-3.0): the association of `BYTETracker` with the Kalman filter
+ *        of kalman_filter.h. The class keeps its old name.
+ *
+ * A Kalman filter per track, a first matching of the tracks with the high score detections, a
+ * second matching of the remaining tracks with the low score ones, a third of the unconfirmed
+ * tracks, new tracks from what is left. Matching uses LapSolver, so the identifiers equal the
+ * Python ones. It does not look at the class of a detection. Move-only. All storage is allocated
+ * by create(): update() allocates nothing.
  *
  * A new track is confirmed, and returned, from its second matched frame (immediately on frame
  * 1), as in Ultralytics.

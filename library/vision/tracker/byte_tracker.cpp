@@ -19,7 +19,8 @@ constexpr float iouEpsilon{1e-7F};
 // Divisions by 2 of Ultralytics, written as products (exact in binary floating point).
 constexpr float halfFloat{0.5F};
 constexpr double halfDouble{0.5};
-// Index of the height velocity in the mean of the filter (vh).
+// Indices of the width and height velocities in the mean of the filter (vw, vh).
+constexpr std::size_t widthVelocityIndex{6};
 constexpr std::size_t heightVelocityIndex{7};
 
 // left, top, right, bottom.
@@ -50,13 +51,12 @@ struct DetectionBox {
     int index{0};
 };
 
-// tlwh_to_xyah in float32, the measurement of the filter.
+// tlwh_to_xywh of BOTrack in float32, the measurement of the filter.
 Measurement toMeasurement(const std::array<float, 4>& tlwh) noexcept {
     const float centerX{tlwh[0] + (tlwh[2] * halfFloat)};
     const float centerY{tlwh[1] + (tlwh[3] * halfFloat)};
-    const float aspect{tlwh[2] / tlwh[3]};
     return Measurement{static_cast<double>(centerX), static_cast<double>(centerY),
-                       static_cast<double>(aspect), static_cast<double>(tlwh[3])};
+                       static_cast<double>(tlwh[2]), static_cast<double>(tlwh[3])};
 }
 
 // `xyxy` of an STrack that has no mean, float32.
@@ -66,8 +66,8 @@ Corners cornersOf(const DetectionBox& box) noexcept {
 
 // `xyxy` of an STrack with a mean: float64, then cast to float32 by iou_distance.
 Corners cornersOf(const KalmanState& state) noexcept {
+    const double width{state.mean[2]};
     const double height{state.mean[3]};
-    const double width{state.mean[2] * height};
     const double left{state.mean[0] - (width * halfDouble)};
     const double top{state.mean[1] - (height * halfDouble)};
     return Corners{static_cast<float>(left), static_cast<float>(top),
@@ -314,6 +314,7 @@ void TrackerState::predictPool() noexcept {
     for (const int slot : pool) {
         Track& track{tracks[slot]};
         if (track.phase != Phase::Tracked) {
+            track.kalman.mean[widthVelocityIndex] = 0.0;
             track.kalman.mean[heightVelocityIndex] = 0.0;
         }
         kalman::predict(track.kalman);
