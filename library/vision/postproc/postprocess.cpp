@@ -33,6 +33,16 @@ bool validInput(int width, int height) noexcept {
         [](int side) { return side > 0 && static_cast<std::size_t>(side) % strideMax == 0; }};
     return fits(width) && fits(height);
 }
+
+// Cells of the three levels for a valid input: the anchors that collectCandidates() walks.
+std::size_t anchorsOf(int width, int height) noexcept {
+    std::size_t anchors{0};
+    for (const std::size_t stride : headStrides) {
+        anchors += (static_cast<std::size_t>(height) / stride) *
+                   (static_cast<std::size_t>(width) / stride);
+    }
+    return anchors;
+}
 } // namespace
 
 std::optional<PostprocessConfig>
@@ -69,7 +79,8 @@ std::optional<Postprocessor> Postprocessor::create(const PostprocessConfig& conf
                                                    const Logger& log) {
     if (config.classCount == 0 || config.anchorCount == 0 ||
         config.anchorCount > maxNmsCandidates ||
-        !validInput(config.modelWidth, config.modelHeight)) {
+        !validInput(config.modelWidth, config.modelHeight) ||
+        config.anchorCount != anchorsOf(config.modelWidth, config.modelHeight)) {
         log.error("bad postprocess config: classes=", config.classCount,
                   " anchors=", config.anchorCount, " model ", config.modelWidth, "x",
                   config.modelHeight);

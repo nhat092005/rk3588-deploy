@@ -188,9 +188,13 @@ bool checkRejects(const Logger& log) {
     noHeight.modelHeight = 0;
     PostprocessConfig oddWidth{fixtureConfig()};
     oddWidth.modelWidth = 770;
+    // One anchor short of the input: process() would write past the buffers sized by it.
+    PostprocessConfig fewerAnchors{fixtureConfig()};
+    fewerAnchors.anchorCount -= 1;
     const bool rejected{
         !Postprocessor::create(noClasses, log) && !Postprocessor::create(tooManyAnchors, log) &&
-        !Postprocessor::create(noHeight, log) && !Postprocessor::create(oddWidth, log)};
+        !Postprocessor::create(noHeight, log) && !Postprocessor::create(oddWidth, log) &&
+        !Postprocessor::create(fewerAnchors, log)};
     if (!rejected) {
         log.error("a bad configuration was accepted");
     }
