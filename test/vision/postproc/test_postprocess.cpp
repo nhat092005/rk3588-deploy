@@ -49,7 +49,7 @@ std::array<std::vector<float>, splitOutputCount> denseOutputs(std::size_t image)
         const std::size_t cells{static_cast<std::size_t>(modelHeight) / strides.at(level) *
                                 (static_cast<std::size_t>(modelWidth) / strides.at(level))};
         outputs.at(2 * level).assign(boxChannels * cells, 0.0F);
-        outputs.at(2 * level + 1).assign(classes * cells, split_fixture::fillLogit);
+        outputs.at((2 * level) + 1).assign(classes * cells, split_fixture::fillLogit);
         levelStart.at(level) = start;
         levelCells.at(level) = cells;
         start += cells;
@@ -68,10 +68,11 @@ std::array<std::vector<float>, splitOutputCount> denseOutputs(std::size_t image)
         const std::size_t cells{levelCells.at(level)};
         const std::size_t cell{anchor - levelStart.at(level)};
         for (std::size_t channel{0}; channel < boxChannels; ++channel) {
-            outputs.at(2 * level).at(channel * cells + cell) = stored.values.at(channel);
+            outputs.at(2 * level).at((channel * cells) + cell) = stored.values.at(channel);
         }
         for (std::size_t cls{0}; cls < classes; ++cls) {
-            outputs.at(2 * level + 1).at(cls * cells + cell) = stored.values.at(boxChannels + cls);
+            outputs.at((2 * level) + 1).at((cls * cells) + cell) =
+                stored.values.at(boxChannels + cls);
         }
     }
     return outputs;

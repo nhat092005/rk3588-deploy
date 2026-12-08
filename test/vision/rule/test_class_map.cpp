@@ -70,9 +70,9 @@ void checkAccepted(Check& check, const Logger& quiet) {
     const std::optional<ClassMap> hat{makeClassMap(plainHat, quiet)};
     check.expect(hat && hat->noHelmet == std::vector<int>{1} && hat->noVest == std::vector<int>{2},
                  "RegularHat without a role leaves NoHelmet alone in no_helmet");
-    std::vector<ClassSpec> shuffled{{"Person", ClassRole::Person}, {"a", ClassRole::NoVest},
-                                    {"b_2-c", ClassRole::None},    {"c", ClassRole::NoHelmet},
-                                    {"d", ClassRole::Vest},        {"e", ClassRole::Helmet}};
+    const std::vector<ClassSpec> shuffled{{"Person", ClassRole::Person}, {"a", ClassRole::NoVest},
+                                          {"b_2-c", ClassRole::None},    {"c", ClassRole::NoHelmet},
+                                          {"d", ClassRole::Vest},        {"e", ClassRole::Helmet}};
     const std::optional<ClassMap> moved{makeClassMap(shuffled, quiet)};
     check.expect(moved && moved->person == 0 && moved->noVest == std::vector<int>{1} &&
                      moved->noHelmet == std::vector<int>{3} && moved->vest == std::vector<int>{4} &&

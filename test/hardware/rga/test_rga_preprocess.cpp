@@ -59,20 +59,20 @@ constexpr int paddedHeight{frameHeight + 32};
 bool paintHalves(DmaBuf& source, int rows, const Yuv& left, const Yuv& right) {
     auto* bytes{static_cast<std::uint8_t*>(source.data())};
     const std::size_t lumaSize{static_cast<std::size_t>(frameWidth) * rows};
-    std::fill(bytes, bytes + lumaSize * 3 / 2, neutralChroma);
+    std::fill(bytes, bytes + (lumaSize * 3 / 2), neutralChroma);
     const auto inBand{[](int row) { return row >= bandTop && row < bandTop + bandLines; }};
     for (int row{0}; row < frameHeight; ++row) {
         for (int column{0}; column < frameWidth; ++column) {
             const bool first{(column < frameWidth / 2) != inBand(row)};
-            bytes[static_cast<std::size_t>(row) * frameWidth + static_cast<std::size_t>(column)] =
+            bytes[(static_cast<std::size_t>(row) * frameWidth) + static_cast<std::size_t>(column)] =
                 first ? left.luma : right.luma;
         }
     }
     for (int row{0}; row < frameHeight / 2; ++row) {
         for (int pair{0}; pair < frameWidth / 2; ++pair) {
             const bool first{(pair < frameWidth / 4) != inBand(row * 2)};
-            const std::size_t offset{lumaSize + static_cast<std::size_t>(row) * frameWidth +
-                                     static_cast<std::size_t>(pair) * 2};
+            const std::size_t offset{lumaSize + (static_cast<std::size_t>(row) * frameWidth) +
+                                     (static_cast<std::size_t>(pair) * 2)};
             bytes[offset] = first ? left.u : right.u;
             bytes[offset + 1] = first ? left.v : right.v;
         }

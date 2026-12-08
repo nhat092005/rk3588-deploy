@@ -142,13 +142,13 @@ void PartState::pickBoxes(const std::vector<TrackedObject>& persons, std::size_t
 }
 
 PartState::Person& PartState::personOf(int trackId) noexcept {
-    Person* oldest{nullptr};
+    // create() refuses a capacity of 0, so there is always a first slot.
+    Person* oldest{&people.front()};
     for (Person& person : people) {
         if (person.used && person.trackId == trackId) {
             return person;
         }
-        if (oldest == nullptr || !person.used ||
-            (oldest->used && person.lastGiven < oldest->lastGiven)) {
+        if (!person.used || (oldest->used && person.lastGiven < oldest->lastGiven)) {
             oldest = &person;
         }
     }

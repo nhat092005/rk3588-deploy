@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -182,17 +183,18 @@ void checkVote(Check& check, const Logger& log) {
     std::vector<int> classes(frames, vestClass);
     classes[wrongFrame] = noVestClass;
     const std::vector<int> once{bodyClasses(log, classes)};
-    check.expect(std::all_of(once.begin(), once.end(), [](int id) { return id == vestClass; }),
-                 "one NoVest frame among Vest frames is not shown");
+    check.expect(
+        std::all_of(once.begin(), once.end(), [](int classId) { return classId == vestClass; }),
+        "one NoVest frame among Vest frames is not shown");
 
     // NoVest every other frame, as confident as Vest: the margin keeps the first class.
     for (std::size_t frame{0}; frame < classes.size(); ++frame) {
         classes[frame] = frame % 2 == 0 ? vestClass : noVestClass;
     }
     const std::vector<int> alternating{bodyClasses(log, classes)};
-    check.expect(
-        std::all_of(alternating.begin(), alternating.end(), [](int id) { return id == vestClass; }),
-        "alternating Vest and NoVest keep the shown Vest");
+    check.expect(std::all_of(alternating.begin(), alternating.end(),
+                             [](int classId) { return classId == vestClass; }),
+                 "alternating Vest and NoVest keep the shown Vest");
 
     // A lasting change after 3 s of Vest: shown after tau ln((a + b) / (b - margin)) = 0.273 s
     // for a = b = 0.8, that is at the 9th NoVest frame (0.281 s) at 1/32 s.
@@ -283,6 +285,9 @@ void checkCapacity(Check& check, const Logger& log) {
 std::size_t reportsOf(const Logger& log, const std::vector<int>& classes, float confidence) {
     PartState state{makeState(log)};
     std::optional<ViolationRule> rule{ViolationRule::create(ViolationConfig{}, log)};
+    if (!rule) {
+        return std::numeric_limits<std::size_t>::max(); // no expected count matches
+    }
     std::size_t reports{0};
     for (std::size_t frame{0}; frame < classes.size(); ++frame) {
         std::vector<Detection> boxes;
@@ -312,7 +317,7 @@ void checkOneWrongFrame(Check& check, const Logger& log) {
     std::vector<int> alone(frames, -1);
     alone[wrongFrame] = noHelmetClass;
     check.expect(reportsOf(log, alone, strong) == 0, "one NoHelmet frame and no other head box");
-    std::vector<int> lasting(frames, noHelmetClass);
+    const std::vector<int> lasting(frames, noHelmetClass);
     check.expect(reportsOf(log, lasting, strong) == 1, "a lasting NoHelmet is reported once");
 }
 

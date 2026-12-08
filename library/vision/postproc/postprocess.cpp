@@ -47,7 +47,7 @@ headConfigOf(int width, int height, const std::vector<std::vector<std::uint32_t>
         const std::size_t rows{static_cast<std::size_t>(height) / headStrides[level]};
         const std::size_t columns{static_cast<std::size_t>(width) / headStrides[level]};
         if (!isLevel(outputDims[2 * level], boxChannels, rows, columns) ||
-            !isLevel(outputDims[2 * level + 1], classes, rows, columns)) {
+            !isLevel(outputDims[(2 * level) + 1], classes, rows, columns)) {
             return std::nullopt;
         }
         anchors += rows * columns;
@@ -85,7 +85,7 @@ bool Postprocessor::process(const SplitOutputs& outputs, const SourceMapping& ma
             static_cast<std::size_t>(settings.modelHeight) / headStrides[level] *
             (static_cast<std::size_t>(settings.modelWidth) / headStrides[level])};
         const std::vector<float>* box{outputs[2 * level]};
-        const std::vector<float>* scores{outputs[2 * level + 1]};
+        const std::vector<float>* scores{outputs[(2 * level) + 1]};
         if (box == nullptr || scores == nullptr || box->size() != boxChannels * cells ||
             scores->size() != settings.classCount * cells) {
             log.error("split output of stride ", headStrides[level], " has a wrong size");
@@ -107,7 +107,7 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
     std::size_t count{0};
     for (std::size_t level{0}; level < std::size(headStrides); ++level) {
         const std::vector<float>& box{*outputs[2 * level]};
-        const std::vector<float>& scores{*outputs[2 * level + 1]};
+        const std::vector<float>& scores{*outputs[(2 * level) + 1]};
         const std::size_t columns{static_cast<std::size_t>(settings.modelWidth) /
                                   headStrides[level]};
         const std::size_t cells{static_cast<std::size_t>(settings.modelHeight) /
@@ -117,7 +117,7 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
             float bestLogit{scores[cell]};
             int bestClass{0};
             for (std::size_t cls{1}; cls < settings.classCount; ++cls) {
-                const float logit{scores[cls * cells + cell]};
+                const float logit{scores[(cls * cells) + cell]};
                 if (logit > bestLogit) {
                     bestLogit = logit;
                     bestClass = static_cast<int>(cls);
@@ -133,8 +133,8 @@ void Postprocessor::collectCandidates(const SplitOutputs& outputs) noexcept {
             const float anchorY{static_cast<float>(row) + cellCentre};
             const float left{anchorX - box[cell]};
             const float top{anchorY - box[cells + cell]};
-            const float right{anchorX + box[2 * cells + cell]};
-            const float bottom{anchorY + box[3 * cells + cell]};
+            const float right{anchorX + box[(2 * cells) + cell]};
+            const float bottom{anchorY + box[(3 * cells) + cell]};
             const float centerX{(left + right) / half * stride};
             const float centerY{(top + bottom) / half * stride};
             const float width{(right - left) * stride};
