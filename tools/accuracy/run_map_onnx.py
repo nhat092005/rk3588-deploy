@@ -1,5 +1,10 @@
 """Run the FP32 ONNX detectors on the reference input (PC).
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). It still
+runs, but the job it measures is the letterbox of the app before the
+fixed 4:3 chain (911b405), not the current preprocess.
+
 The floating-point counterpart of ``run_map_board.py``: the same frames,
 the same reference input (``model_io.preprocess`` on the decoded NV12
 frame) and the same post-processing, on ``onnxruntime`` instead of the

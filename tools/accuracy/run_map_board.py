@@ -1,5 +1,10 @@
 """Run the detectors on the outputs of the preprocess methods (board).
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). Since the
+fixed 4:3 chain (911b405) bench_preprocess has no square letterbox
+output, so this step runs only with the code of b20b533 or earlier.
+
 For each NV12 frame of ``make_coco_nv12.py`` it runs ``bench_preprocess
 --input FRAME --dump DIR`` (the six methods), builds the reference
 input (``rk3588_common.model_io.preprocess`` on the decoded frame,

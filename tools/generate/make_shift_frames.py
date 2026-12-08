@@ -1,5 +1,10 @@
 """Make the 4K NV12 frames of the RGA crop test (limited range).
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). It still
+runs, but the job it measures is the letterbox of the app before the
+fixed 4:3 chain (911b405), not the current preprocess.
+
 For each picture of a folder, writes two 3840x2160 NV12 frames, rotated
 180 degrees like the camera frame, BT.601 limited range (what the app
 sends to the RGA by default):

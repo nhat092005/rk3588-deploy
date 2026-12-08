@@ -1,5 +1,10 @@
 """mAP of the RGA letterbox with and without a cropped source rectangle.
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). It still
+runs, but the job it measures is the letterbox of the app before the
+fixed 4:3 chain (911b405), not the current preprocess.
+
 Like ``run_map_board.py --canvas`` for the 4K case, but for the job the
 app runs by default: the NV12 frame in limited range goes to the RGA
 letterbox directly (no full range conversion), with R2, R30 and R30

@@ -1,5 +1,11 @@
 """Convert pictures (COCO val2017) to NV12 frames for bench_preprocess.
 
+Archive (2026-12-08): part of the letterbox 640 study of the
+preprocess methods (results in measurements/preprocess). The frames
+keep the size of each picture; since the fixed 4:3 chain (911b405)
+bench_preprocess takes only frames of the model proportions, so use
+them with the code of b20b533 or earlier.
+
 The accuracy flow feeds real pictures to the six preprocess methods:
 ``bench_preprocess --input FILE.nv12 --size WxH --dump DIR``. A frame of
 the bench has both sides even and a width that is a multiple of 16
