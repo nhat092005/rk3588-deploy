@@ -360,13 +360,13 @@ std::vector<OverlayBox> makeBoxes(const ImageSize& size, int count) {
 
 // Everything the threads share. Each thread writes only its own statistics.
 struct Rig {
-    Rig(Camera cameraIn, RgaLetterbox letterboxIn, std::vector<RgaImage> cameraImagesIn,
+    Rig(Camera cameraIn, RgaPreprocess preprocessIn, std::vector<RgaImage> cameraImagesIn,
         NpuInfer npuIn, const Options& config)
-        : camera{std::move(cameraIn)}, letterbox{std::move(letterboxIn)},
+        : camera{std::move(cameraIn)}, preprocess{std::move(preprocessIn)},
           cameraImages{std::move(cameraImagesIn)}, npu{std::move(npuIn)}, options{config} {}
 
     Camera camera;
-    RgaLetterbox letterbox;
+    RgaPreprocess preprocess;
     std::vector<RgaImage> cameraImages;
     NpuInfer npu;
     Options options;
@@ -397,7 +397,7 @@ struct Rig {
     Clock::time_point measureEnd;
 };
 
-// The camera, the RGA letterbox, the NPU and its inputs.
+// The camera, the RGA preprocess, the NPU and its inputs.
 std::unique_ptr<Rig> buildInputSide(const Options& options, const Logger& log) {
     std::optional<Camera> camera{Camera::open(
         CameraConfig{options.node, options.width, options.height, defaultHeap, options.buffers},
@@ -410,11 +410,12 @@ std::unique_ptr<Rig> buildInputSide(const Options& options, const Logger& log) {
     if (!npu) {
         return nullptr;
     }
-    std::optional<RgaLetterbox> letterbox{RgaLetterbox::create(
-        LetterboxConfig{ImageSize{format.width, format.height}, format.bytesPerLine,
-                        npu->inputSide(), options.rotation, format.fullRange},
+    std::optional<RgaPreprocess> preprocess{RgaPreprocess::create(
+        PreprocessConfig{ImageSize{format.width, format.height}, format.bytesPerLine,
+                         format.verticalStride, npu->inputSize(), options.rotation,
+                         format.fullRange, format.matrix},
         log)};
-    if (!letterbox) {
+    if (!preprocess) {
         return nullptr;
     }
     std::vector<RgaImage> images;
@@ -425,18 +426,19 @@ std::unique_ptr<Rig> buildInputSide(const Options& options, const Logger& log) {
         }
         images.push_back(std::move(*image));
     }
-    auto rig{std::make_unique<Rig>(std::move(*camera), std::move(*letterbox), std::move(images),
+    auto rig{std::make_unique<Rig>(std::move(*camera), std::move(*preprocess), std::move(images),
                                    std::move(*npu), options)};
     rig->inputs.reserve(slotCount);
     for (std::size_t index{0}; index < slotCount; ++index) {
+        // The kernel may give the conversion to the RGA2, which maps only memory below 4 GB.
         std::optional<DmaBuf> buffer{
-            DmaBuf::allocate(DmaBufConfig{defaultHeap, rig->npu.inputBytes()}, log)};
+            DmaBuf::allocate(DmaBufConfig{lowHeap, rig->npu.inputBytes()}, log)};
         if (!buffer) {
             return nullptr;
         }
         std::optional<RgaImage> image{RgaImage::import(*buffer, log)};
         const std::optional<InputId> inputId{rig->npu.attachInput(*buffer)};
-        if (!image || !inputId || !rig->letterbox.fillPadding(*image)) {
+        if (!image || !inputId) {
             return nullptr;
         }
         rig->inputs.push_back(Input{std::move(*buffer), std::move(*image), *inputId});
@@ -634,7 +636,7 @@ bool inferFrame(Rig& rig, const Job& job, std::size_t inputIndex, bool requeueAf
                 ThreadStats& stats) {
     const Input& input{rig.inputs.at(inputIndex)};
     const Clock::time_point begin{Clock::now()};
-    if (!rig.letterbox.run(rig.cameraImages.at(job.cameraIndex), input.image)) {
+    if (!rig.preprocess.run(rig.cameraImages.at(job.cameraIndex), input.image)) {
         return false;
     }
     if (requeueAfterLetterbox && !rig.camera.queue(job.cameraIndex)) {
@@ -862,7 +864,7 @@ void runThree(Rig& rig, const StopSignal& stop) {
         }
         const Input& input{rig.inputs.at(job.slot)};
         const Clock::time_point start{Clock::now()};
-        if (!rig.letterbox.run(rig.cameraImages.at(job.cameraIndex), input.image)) {
+        if (!rig.preprocess.run(rig.cameraImages.at(job.cameraIndex), input.image)) {
             return false;
         }
         if (job.number >= warmupFrames) {

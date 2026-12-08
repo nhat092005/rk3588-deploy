@@ -1,83 +1,64 @@
 {
-  "model": "resource/rknn/anc1-640-rk3588.rknn",
+  "source": {
+    "type": "camera",
+    "camera": {
+      "node": "/dev/video11",
+      "width": 2304,
+      "height": 1728,
+      "rotation": 180
+    },
+    "demo": {
+      "path": "resource/demo",
+      "output_dir": "/data/demo",
+      "min_free_gb": 3.0
+    }
+  },
+  "model": "resource/rknn/anc1-slim-768x576-rk3588.rknn",
   "classes": [
-    {"name": "Helmet"},
+    {"name": "Helmet", "role": "helmet"},
     {"name": "NoHelmet", "role": "no_helmet"},
     {"name": "NoVest", "role": "no_vest"},
-    {"name": "Vest"},
+    {"name": "Vest", "role": "vest"},
     {"name": "RegularHat", "role": "no_helmet"},
     {"name": "Person", "role": "person"}
   ],
-  "input": {
-    "source": "camera",
-    "path": "resource/demo"
-  },
-  "camera": {
-    "node": "/dev/video11",
-    "width": 3840,
-    "height": 2160,
-    "rotation": 180
-  },
-  "encode": {
-    "video_kbps": 20000,
-    "jpeg_quality": 90,
-    "file_format": "h265"
-  },
   "rule": {
     "hold_seconds": 1.0,
     "gap_seconds": 0.5,
     "min_confidence": 0.25
   },
-  "violation": {
-    "enabled": true,
-    "output_dir": "/data/violations",
-    "max_storage_gb": 4.0,
-    "keep_days": 30,
-    "min_free_gb": 2.0,
-    "image": {
+  "output": {
+    "video_kbps": 20000,
+    "jpeg_quality": 90,
+    "file_format": "h265",
+    "violation": {
       "enabled": true,
-      "downscale": {
-        "enabled": false,
-        "height": 720
+      "output_dir": "/data/violations",
+      "max_storage_gb": 4.0,
+      "keep_days": 30,
+      "min_free_gb": 2.0,
+      "image": true,
+      "clip": {
+        "enabled": true,
+        "pre_seconds": 5.0,
+        "post_seconds": 5.0
       }
     },
-    "clip": {
-      "enabled": true,
-      "pre_seconds": 5.0,
-      "post_seconds": 5.0,
-      "downscale": {
-        "enabled": false,
-        "height": 1080
-      }
-    }
-  },
-  "archive": {
-    "enabled": false,
-    "output_dir": "/data/archive",
-    "segment_seconds": 60,
-    "max_storage_gb": 5.0,
-    "keep_days": 7,
-    "min_free_gb": 3.0,
-    "downscale": {
+    "archive": {
       "enabled": false,
-      "height": 1080
-    }
-  },
-  "session": {
-    "enabled": false,
-    "output_dir": "/data/sessions",
-    "min_free_gb": 3.0,
-    "downscale": {
+      "output_dir": "/data/archive",
+      "segment_seconds": 60,
+      "max_storage_gb": 5.0,
+      "keep_days": 7,
+      "min_free_gb": 3.0
+    },
+    "stream": {
       "enabled": false,
-      "height": 1080
+      "url": "rtsp://127.0.0.1:8554/live"
     }
-  },
-  "stream": {
-    "enabled": false,
-    "url": "rtsp://127.0.0.1:8554/live"
   },
   "run": {
-    "frames": 0,
-    "stats_seconds": 1.0
+    "max_frames": 0,
+    "log_every_seconds": 1.0
   }
 }

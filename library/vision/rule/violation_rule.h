@@ -7,6 +7,7 @@
 
 #include "byte_tracker.h"
 #include "logger.h"
+#include "part_state.h"
 #include "postprocess.h"
 
 /** @brief Class index of Person in the 6-class model of this project (Helmet, NoHelmet, NoVest,
@@ -19,8 +20,6 @@ constexpr int defaultNoHelmetClass{1};
 constexpr int defaultNoVestClass{2};
 /** @brief Class index of RegularHat: a cap is not a helmet, so it is a no_helmet class too. */
 constexpr int defaultRegularHatClass{4};
-/** @brief A NoHelmet or NoVest box needs at least this confidence to count. */
-constexpr float defaultViolationConfidence{0.25F};
 /** @brief A violation is reported after it has lasted this long, in seconds. */
 constexpr double defaultHoldSeconds{1.0};
 /** @brief A break in the violation up to this long, in seconds, does not end it. The value is a
@@ -36,7 +35,6 @@ struct ViolationConfig {
     std::vector<int> noHelmetClasses{defaultNoHelmetClass, defaultRegularHatClass};
     /** Classes that mean a body without a vest, at least one. */
     std::vector<int> noVestClasses{defaultNoVestClass};
-    float minConfidence{defaultViolationConfidence};
     double holdSeconds{defaultHoldSeconds};
     double gapSeconds{defaultGapSeconds};
     /** Persons beyond it in a frame, and violations beyond it at once, are ignored. */
@@ -47,7 +45,7 @@ struct ViolationConfig {
 struct ViolationEvent {
     /** Identifier of the Person track. */
     int trackId{0};
-    /** Which boxes were attached to the person in the frame that reported it. */
+    /** Which parts were shown on the person in the frame that reported it. */
     bool noHelmet{false};
     bool noVest{false};
     /** Time of the first frame of the violation, in seconds. */
@@ -74,25 +72,23 @@ void selectClass(const std::vector<Detection>& all, int classId,
                  std::vector<Detection>& selected) noexcept;
 
 /**
- * @brief The violation rule of the project: a NoHelmet or NoVest box attached to a Person that
- *        lasts holdSeconds is reported. Time comes from the caller, so the rule is deterministic.
+ * @brief The violation rule of the project: a person whose shown head is a no_helmet class or
+ *        whose shown body is a no_vest class (PartState) for holdSeconds is reported. Time comes
+ *        from the caller, so the rule is deterministic.
  *
- * A box is attached to a Person when its centre is inside the Person box. When several Persons
- * contain the centre, the one that holds the largest share of the box wins, then the smaller
- * Person box, then the first. A violation lasts while the person has an attached box at least
- * every gapSeconds. After it is reported it is not reported again until it has ended, that is
- * until no box was attached for more than gapSeconds, unless resend() asks for it again because
- * its event was lost downstream. Persons come from a tracker that sees only
- * the Person class (selectClass), so a track identifier is one person. All storage is allocated
- * by create(): update() allocates nothing.
+ * A violation lasts while the person shows a violating part at least every gapSeconds. After it
+ * is reported it is not reported again until it has ended, that is until no violating part was
+ * shown for more than gapSeconds, unless resend() asks for it again because its event was lost
+ * downstream. Persons come from a tracker that sees only the Person class (selectClass), so a
+ * track identifier is one person. All storage is allocated by create(): update() allocates
+ * nothing.
  */
 class ViolationRule {
 public:
     /**
      * @brief Checks the configuration and allocates the storage.
      * @param config Classes, times and capacity. The three classes differ and are not negative,
-     *        the confidence is in [0, 1], holdSeconds is above 0, gapSeconds is not negative, the
-     *        capacity is above 0.
+     *        holdSeconds is above 0, gapSeconds is not negative, the capacity is above 0.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The rule, or empty when the configuration is invalid, which is logged.
      */
@@ -103,15 +99,15 @@ public:
      * @param seconds Time of the frame. It never goes back between calls.
      * @param persons The tracks of the Person class of the frame, for example
      *        ByteTracker::update() on selectClass() of the detections.
-     * @param detections The detections of the frame of all classes. Only NoHelmet and NoVest at
-     *        or above minConfidence are used.
+     * @param parts What is shown on each person, in the order of `persons`: PartState::update()
+     *        of the same frame. A person without an entry shows nothing.
      * @return The violations that reached holdSeconds in this frame, valid until the next call.
      *
      * Call it for every frame, also when there is no person.
      */
     const std::vector<ViolationEvent>& update(double seconds,
                                               const std::vector<TrackedObject>& persons,
-                                              const std::vector<Detection>& detections) noexcept;
+                                              const std::vector<PersonParts>& parts) noexcept;
 
     /** @brief Forgets all violations that are being followed. */
     void reset() noexcept;
@@ -119,11 +115,14 @@ public:
     /** @brief Whether the Person track has a violation that was reported and has not ended. */
     bool isViolating(int trackId) const noexcept;
 
+    /** @brief Whether the parts show a violation: a no_helmet head or a no_vest body. */
+    bool showsViolation(const PersonParts& parts) const noexcept;
+
     /**
      * @brief Asks for the report of a violation again, because its event was lost on its way to
-     *        storage (no free slot, a full queue). The next update() in which the person has an
-     *        attached box reports it again, marked ViolationEvent::resent, with the same start and
-     *        the box of that frame. A violation that ends before that is lost, counted in
+     *        storage (no free slot, a full queue). The next update() in which the person shows a
+     *        violating part reports it again, marked ViolationEvent::resent, with the same start
+     * and the box of that frame. A violation that ends before that is lost, counted in
      *        unsentCount().
      * @param trackId The track of the lost event.
      * @return false when the track has no reported violation that is still open (counted in
@@ -132,7 +131,7 @@ public:
     bool resend(int trackId) noexcept;
 
     /** @brief Events asked for again that could not be sent: the violation had ended, or ended
-     *         before the person had a box again. */
+     *         before the person showed a violating part again. */
     std::size_t unsentCount() const noexcept {
         return unsent;
     }
@@ -151,7 +150,7 @@ public:
     }
 
 private:
-    // The boxes attached to one person in a frame.
+    // The violating parts shown on one person in a frame.
     struct Attached {
         bool noHelmet{false};
         bool noVest{false};
@@ -162,21 +161,19 @@ private:
         double startSeconds{0.0};
         double lastSeconds{0.0};
         bool reported{false};
-        // Asked by resend(): report again at the next frame with a box.
+        // Asked by resend(): report again at the next frame with a violating part.
         bool resendAsked{false};
     };
 
     ViolationRule(const ViolationConfig& config, const Logger& logger);
 
-    void attachBoxes(const std::vector<TrackedObject>& persons, std::size_t count,
-                     const std::vector<Detection>& detections) noexcept;
+    Attached violatingParts(const PersonParts& parts) const noexcept;
     void advance(double seconds, const TrackedObject& person, const Attached& boxes) noexcept;
     void dropEnded(double seconds) noexcept;
     void countOverflow(std::size_t dropped) noexcept;
 
     ViolationConfig settings;
     Logger log;
-    std::vector<Attached> attached;
     std::vector<Episode> episodes;
     std::vector<ViolationEvent> events;
     std::size_t overflow{0};

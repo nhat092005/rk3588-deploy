@@ -11,7 +11,7 @@
 #include <opencv2/core.hpp>
 
 #include "dmabuf.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "logger.h"
 #include "rga.h"
 #include "rga_forced.h"
@@ -29,7 +29,7 @@ enum class MethodKind : std::uint8_t {
     Rga30,
     /** RGA3 core 1 only. */
     Rga31,
-    /** RGA with the core left to the kernel: RgaLetterbox as the application calls it. */
+    /** RGA with the core left to the kernel: RgaPreprocess as the application calls it. */
     RgaAuto
 };
 
@@ -111,8 +111,8 @@ std::optional<SourceFrame> loadSourceFrame(const std::string& path, ImageSize si
 cv::Mat nv12View(SourceFrame& frame);
 
 /**
- * @brief One way to turn the frame into the 640 x 640 RGB model input: rotate 180 degrees, scale
- *        to fit, place at the centre of a target that is padded once. Owns its own target buffer
+ * @brief One way to turn the frame into the RGB model input: rotate 180 degrees and scale to the
+ *        target, which has the proportions of the frame (no padding). Owns its own target buffer
  *        (the "reserved" heap, as the NPU input in the application), so every method can be
  *        compared with the others afterwards. Move-only.
  *
@@ -127,13 +127,14 @@ public:
      * @brief Builds a method for a frame.
      * @param kind Which method.
      * @param source The frame. It must outlive the method and not be moved.
-     * @param targetSize Side of the square RGB output in pixels (640 is the model input).
+     * @param target Size of the RGB output in pixels (768x576 is the model input), with the
+     *        proportions of the frame.
      * @param log Logger that the method keeps.
-     * @return The method, or empty when the layout, a buffer or the RGA setup fails, which is
-     *         logged.
+     * @return The method, or empty when the proportions differ, a buffer or the RGA setup fails,
+     *         which is logged.
      */
     static std::optional<PreprocessMethod> create(MethodKind kind, SourceFrame& source,
-                                                  int targetSize, const Logger& log);
+                                                  ImageSize target, const Logger& log);
 
     /** @brief Which method this is. */
     MethodKind kind() const noexcept {
@@ -141,12 +142,11 @@ public:
     }
 
     /**
-     * @brief Gets the method ready to run: sets the OpenCV thread count and pads the target.
-     * @return The number of threads OpenCV reports (1 for an RGA method), or empty when the
-     *         padding fails, which is logged. Call it before a method runs, as the thread count
-     *         is global to OpenCV.
+     * @brief Gets the method ready to run: sets the OpenCV thread count.
+     * @return The number of threads OpenCV reports (1 for an RGA method). Call it before a method
+     *         runs, as the thread count is global to OpenCV.
      */
-    [[nodiscard]] std::optional<int> prepare() noexcept;
+    [[nodiscard]] int prepare() noexcept;
 
     /**
      * @brief Converts one frame.
@@ -157,14 +157,14 @@ public:
     /**
      * @brief Why the last run() or prepare() failed.
      * @return The failure: Rejected when an RGA core refused the job, Failed otherwise. For the
-     *         kernel's choice (RgaLetterbox) the library logs the reason and only a generic text
+     *         kernel's choice (RgaPreprocess) the library logs the reason and only a generic text
      *         is kept.
      */
     Failure failure() const;
 
     /**
      * @brief Copies the target out, after the cache sync that a CPU read needs.
-     * @param out Receives a targetSize x targetSize image of 3 channels, 8 bits, in the order the
+     * @param out Receives an image of the target size, 3 channels, 8 bits, in the order the
      * NPU reads.
      * @return false when the sync fails, which is logged.
      */
@@ -183,16 +183,15 @@ private:
     RgaImage targetImage;
     cv::Mat targetView;
     int threads{1};
-    // CPU work: the NV12 frame, the scratch images and where the result goes in the target.
+    // CPU work: the NV12 frame and the scratch images.
     cv::Mat frameView;
     cv::Mat lumaView;
     cv::Mat chromaView;
     cv::Mat fullRgb;
     cv::Mat smallRgb;
-    cv::Mat placed;
     // RGA work.
-    std::optional<RgaLetterbox> kernelChoice;
-    std::optional<RgaForcedLetterbox> forcedCore;
+    std::optional<RgaPreprocess> kernelChoice;
+    std::optional<RgaForcedPreprocess> forcedCore;
 };
 
 #endif // BENCH_PREPROCESS_METHOD_H

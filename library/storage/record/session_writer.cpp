@@ -88,7 +88,7 @@ std::optional<SessionWriter> SessionWriter::create(const SessionConfig& config, 
         log.error(
             "the volume of ", root, " has ", static_cast<double>(free.value_or(0)) / bytesPerGb,
             " GB free, below the floor of ", static_cast<double>(config.minFreeBytes) / bytesPerGb,
-            " GB (--session-min-free-gb): no session video can be written");
+            " GB (--demo-min-free-gb, source.demo.min_free_gb): no session video can be written");
         return std::nullopt;
     }
     log.info("session root ", root);

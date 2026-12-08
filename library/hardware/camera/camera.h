@@ -165,6 +165,16 @@ public:
      */
     [[nodiscard]] bool close() noexcept override;
 
+    /** @brief The area of the sensor that the ISP can crop (the crop bounds), set by open(). */
+    const CropRect& sensorArea() const noexcept {
+        return sensor;
+    }
+
+    /** @brief The crop of the sensor that the ISP scales to the frame, set by open(). */
+    const CropRect& cropArea() const noexcept {
+        return crop;
+    }
+
 private:
     Camera(FileDescriptor videoDevice, Logger logger) noexcept
         : device{std::move(videoDevice)}, log{logger} {}
@@ -185,6 +195,8 @@ private:
     bool streaming{false};
     bool cropChanged{false};
     CropRect originalCrop{};
+    CropRect sensor{};
+    CropRect crop{};
     std::array<std::size_t, maxPlanes> sizeImage{};
     // Bytes the driver needs per plane. It can exceed sizeImage: the height is aligned to 16.
     std::array<std::size_t, maxPlanes> bufferLength{};

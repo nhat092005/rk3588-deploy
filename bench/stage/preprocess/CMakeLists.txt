@@ -7,7 +7,7 @@ target_link_libraries(
     PUBLIC logger_lib
            dmabuf_lib
            rga_lib
-           letterbox_lib
+           geometry_lib
            bench_frame_lib
            bench_json_lib
            bench_platform_lib

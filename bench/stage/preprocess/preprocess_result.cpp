@@ -80,8 +80,10 @@ void writePoint(JsonWriter& json, const PointResult& point) {
     json.integer(point.source.width);
     json.key("source_height");
     json.integer(point.source.height);
-    json.key("target");
-    json.integer(point.target);
+    json.key("target_width");
+    json.integer(point.target.width);
+    json.key("target_height");
+    json.integer(point.target.height);
     if (point.fps) {
         json.key("fps");
         json.integer(*point.fps);

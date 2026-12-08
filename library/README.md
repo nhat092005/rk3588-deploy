@@ -20,7 +20,7 @@
 | `frame` | `FrameSource`, the interface of the frames of the pipeline, and `ColorMatrix` |
 | `camera` | V4L2 capture into DMA-BUFs (a `FrameSource`) |
 | `decode` | `FileSource`: H.264 and H.265 video file, libavformat and the MPP decoder, into DMA-BUFs (a `FrameSource`) |
-| `rga` | Letterbox, rotation, `BoxMapper`, `RgaOverlay` (outlines), `RgaLabels` (text) |
+| `rga` | Preprocess (model input), rotation, `BoxMapper`, `RgaOverlay` (outlines), `RgaLabels` (text) |
 | `label` | 8x16 font, label bitmap and placement |
 | `npu` | RKNN model, zero-copy input from a `DmaBuf` |
 | `mpp` | `MppSource`: a DMA-BUF imported into MPP |
@@ -33,7 +33,7 @@
 |---|---|
 | `postproc` | YOLO output to detections |
 | `tracker` | ByteTrack, port of Ultralytics (AGPL-3.0) with lapjv of lap (BSD-2-Clause) |
-| `rule` | Violation: NoHelmet or NoVest on a tracked Person for a hold time |
+| `rule` | `ClassMap` (class roles), `PartState` (head and body of each tracked Person, steadied over time), violation: a NoHelmet or NoVest part shown on a Person for a hold time |
 
 ## `storage`: what goes to disk, within limits
 

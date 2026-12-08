@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "byte_tracker.h"
+#include "part_state.h"
 #include "camera.h"
 #include "cpu_affinity.h"
 #include "dmabuf.h"
@@ -83,7 +84,7 @@ void pinCurrentThread(int cpu, const char* name, const Logger& log) {
     }
 }
 
-// A model input: the buffer the letterbox fills, its RGA image and its NPU id.
+// A model input: the buffer the preprocess fills, its RGA image and its NPU id.
 struct Input {
     DmaBuf buffer;
     RgaImage image;
@@ -109,12 +110,13 @@ struct Counters {
 // The pieces made by create(), moved into the state.
 struct Parts {
     std::unique_ptr<FrameSource> camera;
-    RgaLetterbox letterbox;
+    RgaPreprocess preprocess;
     std::vector<RgaImage> cameraImages;
     std::vector<Input> inputs;
     NpuInfer npu;
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
     SourceMapping mapping;
     std::optional<RecordWorker> record;
@@ -131,10 +133,11 @@ struct Parts {
 struct PipelineState {
     PipelineState(const AppOptions& config, Logger logger, Parts parts)
         : options{config}, log{logger}, camera{std::move(parts.camera)},
-          letterbox{std::move(parts.letterbox)}, cameraImages{std::move(parts.cameraImages)},
+          preprocess{std::move(parts.preprocess)}, cameraImages{std::move(parts.cameraImages)},
           inputs{std::move(parts.inputs)}, npu{std::move(parts.npu)},
           postprocessor{std::move(parts.postprocessor)}, tracker{std::move(parts.tracker)},
-          rule{std::move(parts.rule)}, mapping{parts.mapping}, record{std::move(parts.record)},
+          partState{std::move(parts.partState)}, rule{std::move(parts.rule)},
+          mapping{parts.mapping}, record{std::move(parts.record)},
           session{std::move(parts.session)}, stream{std::move(parts.stream)},
           output{std::move(parts.output)}, evidence{std::move(parts.evidence)} {
         persons.reserve(maxDetections);
@@ -148,12 +151,13 @@ struct PipelineState {
     AppOptions options;
     Logger log;
     std::unique_ptr<FrameSource> camera;
-    RgaLetterbox letterbox;
+    RgaPreprocess preprocess;
     std::vector<RgaImage> cameraImages;
     std::vector<Input> inputs;
     NpuInfer npu;
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
     SourceMapping mapping;
     // Declared before the output branch, which keeps a pointer to their queues.
@@ -196,21 +200,31 @@ std::optional<std::vector<RgaImage>> importCameraBuffers(const FrameSource& came
     return images;
 }
 
-// The tracker, the rule and the decoder, which need no device.
+// The decoder, the tracker, the part state and the rule, which need no device.
 struct Logic {
     Postprocessor postprocessor;
     ByteTracker tracker;
+    PartState partState;
     ViolationRule rule;
 };
 
 std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, const Logger& log) {
-    std::optional<PostprocessConfig> shape{postprocessConfigOf(npu.inputSide(), npu.outputDims(0))};
+    std::vector<std::vector<std::uint32_t>> outputDims;
+    for (std::size_t index{0}; index < npu.outputCount(); ++index) {
+        outputDims.push_back(npu.outputDims(index));
+    }
+    const ImageSize input{npu.inputSize()};
+    std::optional<PostprocessConfig> shape{headConfigOf(input.width, input.height, outputDims)};
     if (!shape) {
-        log.error("the model output is not a YOLOv8 head for input ", npu.inputSide());
+        log.error("the model has ", outputDims.size(),
+                  " outputs: it must be a split head, six "
+                  "outputs (box {1,4,H/s,W/s} and class {1,nc,H/s,W/s} for the strides 8, 16, "
+                  "32) for the input ",
+                  input.width, "x", input.height);
         return std::nullopt;
     }
-    log.info("model: input ", shape->modelSize, ", ", shape->classCount, " classes, ",
-             shape->anchorCount, " anchors");
+    log.info("model: input ", shape->modelWidth, "x", shape->modelHeight, ", ", shape->classCount,
+             " classes, ", shape->anchorCount, " anchors, split head, decode on the CPU");
     const ClassMap& classes{options.classes};
     if (classes.names.size() != shape->classCount) {
         log.error("the model has ", shape->classCount, " classes but the config lists ",
@@ -223,13 +237,14 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
             return std::find(role.begin(), role.end(), classId) != role.end();
         }};
         const char* role{classId == classes.person  ? " (person)"
+                         : listed(classes.helmet)   ? " (helmet)"
                          : listed(classes.noHelmet) ? " (no_helmet)"
+                         : listed(classes.vest)     ? " (vest)"
                          : listed(classes.noVest)   ? " (no_vest)"
                                                     : ""};
         log.info("class ", index, ": ", classes.names[index], role);
     }
     PostprocessConfig post{*shape};
-    post.normalizedBoxes = true;
     post.confThreshold = detectionConfidence;
     ViolationConfig ruleConfig;
     ruleConfig.personClass = classes.person;
@@ -237,28 +252,57 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     ruleConfig.noVestClasses = classes.noVest;
     ruleConfig.holdSeconds = options.holdSeconds;
     ruleConfig.gapSeconds = options.gapSeconds;
-    ruleConfig.minConfidence = options.minConfidence;
+    PartStateConfig partConfig;
+    partConfig.headClasses = classes.helmet;
+    partConfig.headClasses.insert(partConfig.headClasses.end(), classes.noHelmet.begin(),
+                                  classes.noHelmet.end());
+    partConfig.bodyClasses = classes.vest;
+    partConfig.bodyClasses.insert(partConfig.bodyClasses.end(), classes.noVest.begin(),
+                                  classes.noVest.end());
+    partConfig.minConfidence = options.minConfidence;
     std::optional<Postprocessor> decoder{Postprocessor::create(post, log)};
     std::optional<ByteTracker> tracker{ByteTracker::create(ByteTrackerConfig{}, log)};
+    std::optional<PartState> partState{PartState::create(partConfig, log)};
     std::optional<ViolationRule> rule{ViolationRule::create(ruleConfig, log)};
-    if (!decoder || !tracker || !rule) {
+    if (!decoder || !tracker || !partState || !rule) {
         return std::nullopt;
     }
-    return Logic{std::move(*decoder), std::move(*tracker), std::move(*rule)};
+    return Logic{std::move(*decoder), std::move(*tracker), std::move(*partState), std::move(*rule)};
 }
 
-// The camera and the RGA side: the frame buffers, the letterbox and the model input buffers.
+// The camera and the RGA side: the frame buffers, the preprocess and the model input buffers.
 struct Capture {
     std::unique_ptr<FrameSource> camera;
-    RgaLetterbox letterbox;
+    RgaPreprocess preprocess;
     std::vector<RgaImage> cameraImages;
     std::vector<Input> inputs;
 };
 
-// The camera of the options, or the video file of the demo.
-std::unique_ptr<FrameSource> openSource(const AppOptions& options, const Logger& log) {
-    if (options.inputSource == InputSource::File) {
-        return FileSource::open(std::string{options.inputPath}, log);
+// "WxH".
+std::string sizeText(int width, int height) {
+    return std::to_string(width) + "x" + std::to_string(height);
+}
+
+// The camera of the options, or the video file of the demo. `chain` gets the start of the line
+// that the log shows: the sensor, the crop and the frame of the camera, or the demo video.
+std::unique_ptr<FrameSource> openSource(const AppOptions& options, std::string& chain,
+                                        const Logger& log) {
+    if (options.inputSource == InputSource::Demo) {
+        std::unique_ptr<FrameSource> video{FileSource::open(std::string{options.demoPath}, log)};
+        if (!video) {
+            return nullptr;
+        }
+        const CameraFormat& format{video->format()};
+        // The demo goes through the camera chain unchanged: the video must have the frame size.
+        if (format.width != options.width || format.height != options.height) {
+            log.error("the video is ", sizeText(format.width, format.height),
+                      ", the frame size of the config is ", sizeText(options.width, options.height),
+                      ": convert it on the PC first, python3 tools/generate/make_demo_video.py ",
+                      "<video> (deploy README, Demo from videos)");
+            return nullptr;
+        }
+        chain = "demo video " + sizeText(format.width, format.height);
+        return video;
     }
     const std::string node{options.cameraNode};
     std::optional<Camera> camera{
@@ -268,29 +312,39 @@ std::unique_ptr<FrameSource> openSource(const AppOptions& options, const Logger&
     if (!camera) {
         return nullptr;
     }
+    const CropRect& sensor{camera->sensorArea()};
+    const CropRect& crop{camera->cropArea()};
+    chain = "sensor " + sizeText(sensor.width, sensor.height) + " -> crop " +
+            sizeText(crop.width, crop.height) + "+" + std::to_string(crop.left) + "+" +
+            std::to_string(crop.top) + " -> camera " +
+            sizeText(camera->format().width, camera->format().height);
     return std::make_unique<Camera>(std::move(*camera));
 }
 
 std::optional<Capture> makeCapture(const AppOptions& options, NpuInfer& npu, const Logger& log) {
-    std::unique_ptr<FrameSource> source{openSource(options, log)};
+    std::string chain;
+    std::unique_ptr<FrameSource> source{openSource(options, chain, log)};
     if (!source) {
         return std::nullopt;
     }
     const CameraFormat& format{source->format()};
-    std::optional<RgaLetterbox> letterbox{RgaLetterbox::create(
-        LetterboxConfig{ImageSize{format.width, format.height}, format.bytesPerLine,
-                        npu.inputSide(), options.rotation, format.fullRange, format.verticalStride,
-                        format.matrix},
-        log)};
+    const ImageSize input{npu.inputSize()};
+    log.info(chain, " -> NPU ", sizeText(input.width, input.height), " (x",
+             Fixed{static_cast<double>(format.width) / input.width, timePrecision}, ")");
+    std::optional<RgaPreprocess> preprocess{
+        RgaPreprocess::create(PreprocessConfig{ImageSize{format.width, format.height},
+                                               format.bytesPerLine, format.verticalStride, input,
+                                               options.rotation, format.fullRange, format.matrix},
+                              log)};
     std::optional<std::vector<RgaImage>> images{importCameraBuffers(*source, log)};
-    if (!letterbox || !images) {
+    if (!preprocess || !images) {
         return std::nullopt;
     }
     std::vector<Input> inputs;
     inputs.reserve(inputCount);
     for (std::size_t index{0}; index < inputCount; ++index) {
-        // fillPadding is a colour fill, which only the RGA2 does, and the RGA2 maps only memory
-        // below 4 GB: a buffer of the "system" heap may have a page above it (see lowHeap).
+        // The RGA2 maps only memory below 4 GB: a buffer of the "system" heap may have a page
+        // above it (see lowHeap), and the kernel may give the conversion to the RGA2.
         std::optional<DmaBuf> buffer{
             DmaBuf::allocate(DmaBufConfig{lowHeap, npu.inputBytes()}, log)};
         if (!buffer) {
@@ -298,12 +352,13 @@ std::optional<Capture> makeCapture(const AppOptions& options, NpuInfer& npu, con
         }
         std::optional<RgaImage> image{RgaImage::import(*buffer, log)};
         const std::optional<InputId> inputId{npu.attachInput(*buffer)};
-        if (!image || !inputId || !letterbox->fillPadding(*image)) {
+        if (!image || !inputId) {
             return std::nullopt;
         }
         inputs.push_back(Input{std::move(*buffer), std::move(*image), *inputId});
     }
-    return Capture{std::move(source), std::move(*letterbox), std::move(*images), std::move(inputs)};
+    return Capture{std::move(source), std::move(*preprocess), std::move(*images),
+                   std::move(inputs)};
 }
 
 // The stream is only a view of the video: when it cannot be set up the application goes on
@@ -327,7 +382,7 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     // First, so that a folder that cannot be used stops the run before the model is loaded and the
     // camera is opened.
     std::optional<SessionWorker> session;
-    if (options.session) {
+    if (options.inputSource == InputSource::Demo) {
         session = SessionWorker::create(options, log);
         if (!session) {
             return std::nullopt;
@@ -338,10 +393,12 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     if (!npu) {
         return std::nullopt;
     }
-    const auto inputSide{static_cast<std::size_t>(npu->inputSide())};
-    if (npu->inputBytes() != inputSide * inputSide * rgbChannels) {
-        log.error("the model input has ", npu->inputBytes(), " bytes, expected ",
-                  inputSide * inputSide * rgbChannels, " (", inputSide, " x ", inputSide, " RGB)");
+    const ImageSize input{npu->inputSize()};
+    const std::size_t inputBytes{static_cast<std::size_t>(input.width) *
+                                 static_cast<std::size_t>(input.height) * rgbChannels};
+    if (npu->inputBytes() != inputBytes) {
+        log.error("the model input has ", npu->inputBytes(), " bytes, expected ", inputBytes, " (",
+                  input.width, " x ", input.height, " RGB)");
         return std::nullopt;
     }
     // Before the camera is opened: a model that does not match the classes stops the run here.
@@ -371,24 +428,26 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     }
     std::optional<EvidenceWorker> evidence;
     if (options.violation) {
-        evidence = EvidenceWorker::create(options, output->imageSize(), output->evidenceImageSize(),
-                                          output->evidenceImageStride(), format.fullRange, log);
+        evidence = EvidenceWorker::create(options, output->imageSize(), output->imageStride(),
+                                          format.fullRange, log);
         if (!evidence) {
             return std::nullopt;
         }
     } else {
         log.info("violations are not stored (--violation false): the rule and the boxes go on");
     }
-    const LetterboxLayout& layout{capture->letterbox.layout()};
-    const SourceMapping mapping{layout.gain, layout.left, layout.top, layout.source.width,
-                                layout.source.height};
+    // The model input is the whole upright frame scaled down: one scale, no padding.
+    const ImageSize upright{output->imageSize()};
+    const SourceMapping mapping{static_cast<double>(upright.width) / input.width, upright.width,
+                                upright.height};
     return Parts{std::move(capture->camera),
-                 std::move(capture->letterbox),
+                 std::move(capture->preprocess),
                  std::move(capture->cameraImages),
                  std::move(capture->inputs),
                  std::move(*npu),
                  std::move(logic->postprocessor),
                  std::move(logic->tracker),
+                 std::move(logic->partState),
                  std::move(logic->rule),
                  mapping,
                  std::move(record),
@@ -444,8 +503,8 @@ void failRun(PipelineState& state) {
 // ---- Camera thread ----
 
 struct CameraStats {
-    CameraStats() : letterbox{statsCapacity} {}
-    StageStats letterbox;
+    CameraStats() : preprocess{statsCapacity} {}
+    StageStats preprocess;
     std::int64_t frames{0};
 };
 
@@ -502,7 +561,7 @@ Fetch fetchFrame(PipelineState& state, const StopSignal& stop,
     }
 }
 
-// Letterboxes the frame into a free model input and hands it to the NPU thread. false on a failure.
+// Scales the frame into a free model input and hands it to the NPU thread. false on a failure.
 bool handOver(PipelineState& state, const Frame& frame, std::int64_t number, CameraStats& stats) {
     const auto slot{static_cast<std::size_t>(number % static_cast<std::int64_t>(inputCount))};
     if (state.inputBusy.at(slot).load()) {
@@ -510,10 +569,10 @@ bool handOver(PipelineState& state, const Frame& frame, std::int64_t number, Cam
         return giveBack(state, frame.index);
     }
     const Clock::time_point begin{Clock::now()};
-    if (!state.letterbox.run(state.cameraImages.at(frame.index), state.inputs.at(slot).image)) {
+    if (!state.preprocess.run(state.cameraImages.at(frame.index), state.inputs.at(slot).image)) {
         return false;
     }
-    stats.letterbox.add(millisecondsBetween(begin, Clock::now()));
+    stats.preprocess.add(millisecondsBetween(begin, Clock::now()));
     state.inputBusy.at(slot).store(true);
     if (!state.toNpu.put(InferJob{frame.index, slot, frame.captureSeconds, number})) {
         state.inputBusy.at(slot).store(false);
@@ -525,15 +584,15 @@ bool handOver(PipelineState& state, const Frame& frame, std::int64_t number, Cam
 
 void reportCamera(PipelineState& state, CameraStats& stats, const WindowTimer& window,
                   Clock::time_point now) {
-    const Pair letterbox{readStats(stats.letterbox)};
+    const Pair preprocess{readStats(stats.preprocess)};
     const double fps{static_cast<double>(stats.frames) / window.seconds(now)};
     state.log.info(
-        "camera: fps ", Fixed{fps, fpsPrecision}, ", letterbox ms median/max ",
-        Fixed{letterbox.median, timePrecision}, "/", Fixed{letterbox.maximum, timePrecision},
+        "camera: fps ", Fixed{fps, fpsPrecision}, ", preprocess ms median/max ",
+        Fixed{preprocess.median, timePrecision}, "/", Fixed{preprocess.maximum, timePrecision},
         " of ", Fixed{cameraFrameMs, timePrecision}, ", frames ", state.counters.frames.load(),
         ", dropped ", state.counters.droppedCamera.load(), ", skipped ",
         state.counters.skippedInference.load(), ", bad ", state.counters.badFrames.load());
-    stats.letterbox.clear();
+    stats.preprocess.clear();
     stats.frames = 0;
 }
 
@@ -541,11 +600,12 @@ void reportCamera(PipelineState& state, CameraStats& stats, const WindowTimer& w
 void cameraLoop(PipelineState& state, const StopSignal& stop) {
     pinCurrentThread(cameraCpu, "camera", state.log);
     CameraStats stats;
-    WindowTimer window{state.options.statsSeconds};
+    WindowTimer window{state.options.logEverySeconds};
     std::optional<std::int64_t> lastSequence;
     std::int64_t number{0};
     bool finished{false};
-    while (!state.failed.load() && (state.options.frames == 0 || number < state.options.frames)) {
+    while (!state.failed.load() &&
+           (state.options.maxFrames == 0 || number < state.options.maxFrames)) {
         Frame frame;
         const Fetch fetched{fetchFrame(state, stop, lastSequence, frame)};
         if (fetched != Fetch::Ready) {
@@ -585,8 +645,8 @@ void cameraLoop(PipelineState& state, const StopSignal& stop) {
             window.restart(now);
         }
     }
-    state.finished.store(finished || (state.options.frames != 0 && number >= state.options.frames &&
-                                      !state.failed.load()));
+    state.finished.store(finished || (state.options.maxFrames != 0 &&
+                                      number >= state.options.maxFrames && !state.failed.load()));
     state.toNpu.close();
 }
 
@@ -655,39 +715,55 @@ FrameData* freeFrameData(PipelineState& state, std::size_t& index) {
 
 // Copies the results of the frame into `data`.
 void fillFrameData(PipelineState& state, FrameData& data, const std::vector<TrackedObject>& tracked,
+                   const std::vector<PersonParts>& parts,
                    const std::vector<ViolationEvent>& events) {
     const std::vector<Detection>& detections{state.postprocessor.detections()};
     data.detections.assign(detections.begin(), detections.end());
     data.tracks.assign(tracked.begin(), tracked.end());
+    data.parts.assign(parts.begin(), parts.end());
     data.events.assign(events.begin(), events.end());
+    // Drawn as a violator only while a violating part is shown: the rule keeps a violation open
+    // gapSeconds after its last part, the drawing does not.
     data.violators.clear();
-    for (const TrackedObject& track : tracked) {
-        if (state.rule.isViolating(track.id)) {
-            data.violators.push_back(track.id);
+    for (std::size_t index{0}; index < tracked.size() && index < parts.size(); ++index) {
+        const int trackId{tracked[index].id};
+        if (state.rule.isViolating(trackId) && state.rule.showsViolation(parts[index])) {
+            data.violators.push_back(trackId);
         }
     }
+}
+
+// Runs the postprocess on the six outputs of the last NPU run (makeLogic checked the count).
+bool decode(Postprocessor& postprocessor, const NpuInfer& npu, const SourceMapping& mapping) {
+    SplitOutputs outputs{};
+    for (std::size_t index{0}; index < splitOutputCount; ++index) {
+        outputs[index] = &npu.output(index);
+    }
+    return postprocessor.process(outputs, mapping);
 }
 
 // Decode, track and apply the rule to the frame the NPU just processed, then hand the results to
 // the writer thread. false on a failure.
 bool analyseFrame(PipelineState& state, const InferJob& job, NpuStats& stats) {
     const Clock::time_point begin{Clock::now()};
-    if (!state.postprocessor.process(state.npu.output(0), state.mapping)) {
+    if (!decode(state.postprocessor, state.npu, state.mapping)) {
         return false;
     }
     const std::vector<Detection>& detections{state.postprocessor.detections()};
     selectClass(detections, state.options.classes.person, state.persons);
     const std::vector<TrackedObject>& tracked{state.tracker.update(state.persons)};
     takeResends(state);
+    const std::vector<PersonParts>& parts{
+        state.partState.update(job.captureSeconds, tracked, detections)};
     const std::vector<ViolationEvent>& events{
-        state.rule.update(job.captureSeconds, tracked, detections)};
+        state.rule.update(job.captureSeconds, tracked, parts)};
     logEvents(state, events);
     countEvents(state, events);
     stats.persons = tracked.size();
     std::size_t index{0};
     FrameData* data{freeFrameData(state, index)};
     if (data != nullptr) {
-        fillFrameData(state, *data, tracked, events);
+        fillFrameData(state, *data, tracked, parts, events);
         data->busy.store(true, std::memory_order_release);
         if (state.toWriter.put(OutputJob{job.cameraIndex, index, job.captureSeconds, job.number})) {
             stats.logic.add(millisecondsBetween(begin, Clock::now()));
@@ -722,7 +798,7 @@ void reportNpu(PipelineState& state, NpuStats& stats) {
 void npuLoop(PipelineState& state) {
     pinCurrentThread(npuCpu, "npu", state.log);
     NpuStats stats;
-    WindowTimer window{state.options.statsSeconds};
+    WindowTimer window{state.options.logEverySeconds};
     InferJob job;
     while (state.toNpu.take(job)) {
         const Clock::time_point begin{Clock::now()};
@@ -751,11 +827,9 @@ void npuLoop(PipelineState& state) {
 // ---- Writer thread ----
 
 struct WriterStats {
-    WriterStats()
-        : copy{statsCapacity}, draw{statsCapacity}, scale{statsCapacity}, encode{statsCapacity} {}
+    WriterStats() : copy{statsCapacity}, draw{statsCapacity}, encode{statsCapacity} {}
     StageStats copy;
     StageStats draw;
-    StageStats scale;
     StageStats encode;
     double copyLast{0.0};
 };
@@ -763,21 +837,18 @@ struct WriterStats {
 void reportWriter(PipelineState& state, WriterStats& stats) {
     const Pair copy{readStats(stats.copy)};
     const Pair draw{readStats(stats.draw)};
-    const Pair scale{readStats(stats.scale)};
     const Pair encode{readStats(stats.encode)};
     const BranchCounts counts{state.output.counts()};
-    state.log.info(
-        "writer: ms median/max copy ", Fixed{copy.median, timePrecision}, "/",
-        Fixed{copy.maximum, timePrecision}, ", draw ", Fixed{draw.median, timePrecision}, "/",
-        Fixed{draw.maximum, timePrecision}, ", scale ", Fixed{scale.median, timePrecision}, "/",
-        Fixed{scale.maximum, timePrecision}, ", encode ", Fixed{encode.median, timePrecision}, "/",
-        Fixed{encode.maximum, timePrecision}, ", frames ", counts.frames, ", video dropped ",
-        state.counters.droppedOutput.load(), ", evidence dropped ", counts.evidenceDropped,
-        ", clips skipped ", counts.clipsSkipped, ", clips cut ", counts.clipsCut,
-        ", boxes dropped ", counts.boxesDropped);
+    state.log.info("writer: ms median/max copy ", Fixed{copy.median, timePrecision}, "/",
+                   Fixed{copy.maximum, timePrecision}, ", draw ", Fixed{draw.median, timePrecision},
+                   "/", Fixed{draw.maximum, timePrecision}, ", encode ",
+                   Fixed{encode.median, timePrecision}, "/", Fixed{encode.maximum, timePrecision},
+                   ", frames ", counts.frames, ", video dropped ",
+                   state.counters.droppedOutput.load(), ", evidence dropped ",
+                   counts.evidenceDropped, ", clips skipped ", counts.clipsSkipped, ", clips cut ",
+                   counts.clipsCut, ", boxes dropped ", counts.boxesDropped);
     stats.copy.clear();
     stats.draw.clear();
-    stats.scale.clear();
     stats.encode.clear();
 }
 
@@ -798,15 +869,13 @@ bool writeFrame(PipelineState& state, const OutputJob& job, WriterStats& stats) 
     const std::size_t eventCount{data.events.size()};
     data.busy.store(false, std::memory_order_release);
     stats.draw.add(times.draw);
-    stats.scale.add(times.scale);
     stats.encode.add(times.encode);
     const double total{millisecondsBetween(begin, Clock::now())};
     if (total > slowFrameMs) {
         state.log.warn("slow writer frame ", Fixed{total, timePrecision}, " ms: copy ",
                        Fixed{stats.copyLast, timePrecision}, ", evidence ",
                        Fixed{times.evidence, timePrecision}, ", draw ",
-                       Fixed{times.draw, timePrecision}, ", scale ",
-                       Fixed{times.scale, timePrecision}, ", encode ",
+                       Fixed{times.draw, timePrecision}, ", encode ",
                        Fixed{times.encode, timePrecision}, ", events ", eventCount);
     }
     return encoded;
@@ -815,7 +884,7 @@ bool writeFrame(PipelineState& state, const OutputJob& job, WriterStats& stats) 
 void writerLoop(PipelineState& state) {
     pinCurrentThread(writerCpu, "writer", state.log);
     WriterStats stats;
-    WindowTimer window{state.options.statsSeconds};
+    WindowTimer window{state.options.logEverySeconds};
     OutputJob job;
     while (state.toWriter.take(job)) {
         if (!writeFrame(state, job, stats)) {
@@ -960,7 +1029,7 @@ bool Pipeline::run(const StopSignal& stop) {
     // to end.
     npuThread.join();
     writerThread.join();
-    if (EvidenceHub * hub{pipe.output.hub()}; hub != nullptr) {
+    if (EvidenceHub* hub{pipe.output.hub()}; hub != nullptr) {
         hub->queue.close();
     }
     if (pipe.stream) {
@@ -977,7 +1046,7 @@ bool Pipeline::run(const StopSignal& stop) {
         sessionThread.join();
         // A demo video that played to its end gets its final name. One that a signal or a failure
         // stopped stays a `.part`.
-        if (pipe.options.inputSource == InputSource::File && pipe.finished.load() &&
+        if (pipe.options.inputSource == InputSource::Demo && pipe.finished.load() &&
             !pipe.failed.load() && !pipe.session->publish()) {
             pipe.log.error("the session video could not be published");
             pipe.failed.store(true);

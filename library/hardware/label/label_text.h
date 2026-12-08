@@ -6,7 +6,7 @@
 #include <string_view>
 
 #include "box_mapper.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 
 /** @brief The 8x16 font is drawn this many times larger, so a character is 24 x 48 pixels. */
 constexpr int labelScale{3};

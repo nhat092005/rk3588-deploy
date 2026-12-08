@@ -1,9 +1,10 @@
 // The PPE pipeline: camera, RGA, NPU, postprocess, tracker and violation rule on one thread.
 // Usage: rk3588_deploy [--model <path>] [flags]   (--help lists the flags)
 // The defaults come from resource/config/app_config.json next to the bin/ folder, if it exists.
-// With input.source "file" (the demo) the videos of input.path run one after the other, each
-// through its own pipeline, and each gives a session file named after the video.
-// Exit code 0 after SIGINT, SIGTERM or --frames frames, 1 on a failure, 2 on a bad command line.
+// With source.type "demo" the videos of source.demo.path run one after the other, each through its
+// own pipeline, and each gives an output video named after it.
+// Exit code 0 after SIGINT, SIGTERM or --max-frames frames, 1 on a failure, 2 on a bad command
+// line.
 #include <poll.h>
 
 #include <cstddef>
@@ -31,10 +32,10 @@ bool stopRequested(const StopSignal& stop) {
     return ::poll(&watched, 1, 0) > 0 && (watched.revents & POLLIN) != 0;
 }
 
-// The demo: every video of input.path, in order. A video that fails is logged and the next one
-// runs. 0 when all of them were done or a signal stopped the run, 1 when one failed.
+// The demo: every video of source.demo.path, in order. A video that fails is logged and the next
+// one runs. 0 when all of them were done or a signal stopped the run, 1 when one failed.
 int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& log) {
-    const std::optional<std::vector<std::string>> videos{listInputVideos(options.inputPath, log)};
+    const std::optional<std::vector<std::string>> videos{listInputVideos(options.demoPath, log)};
     if (!videos) {
         return EXIT_FAILURE;
     }
@@ -52,7 +53,7 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
             continue;
         }
         AppOptions each{options};
-        each.inputPath = video;
+        each.demoPath = video;
         std::optional<Pipeline> pipeline{Pipeline::create(each, log)};
         if (!pipeline || !pipeline->run(stop)) {
             log.error("video ", video, " failed");
@@ -88,7 +89,7 @@ int main(int argc, char** argv) {
     if (!stop) {
         return EXIT_FAILURE;
     }
-    if (parsed.options.inputSource == InputSource::File) {
+    if (parsed.options.inputSource == InputSource::Demo) {
         return runVideos(parsed.options, *stop, log);
     }
     std::optional<Pipeline> pipeline{Pipeline::create(parsed.options, log)};

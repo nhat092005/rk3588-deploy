@@ -16,41 +16,32 @@
 enum class RgaCore : std::uint8_t { Rga2, Rga30, Rga31 };
 
 /**
- * @brief The letterbox job of RgaLetterbox::run on one chosen RGA core. The job, the geometry and
- *        the padding are those of RgaLetterbox: only the core differs.
+ * @brief The two calls of RgaPreprocess::run on one chosen RGA core: scale and rotate in NV12 to
+ *        the model size, then NV12 to RGB888 at that size with the full range matrix. Only the
+ *        core differs from RgaPreprocess.
  *
- * RgaLetterbox leaves the core to the kernel, which is what the application does. The bench needs
- * each core alone, so this class passes the core to the same improcess calls. A full range source
- * takes two calls, as in RgaLetterbox: NV12 to RGB into a staging buffer, then scale, rotate and
- * place. The staging buffer is in the lowHeap for RGA2, which maps memory below 4 GB only, and in
- * the defaultHeap for the RGA3 cores, as in RgaLetterbox. Both calls use the core.
+ * RgaPreprocess leaves the core to the kernel, which is what the application does. The bench
+ * needs each core alone, so this class passes the core to the same calls. The small NV12 image
+ * is in the lowHeap, as in RgaPreprocess (the RGA2 maps memory below 4 GB only).
  */
-class RgaForcedLetterbox {
+class RgaForcedPreprocess {
 public:
     /**
-     * @brief Checks the configuration and computes the layout.
-     * @param config As for RgaLetterbox::create(). The rotation must be 180 degrees.
+     * @brief Checks the configuration and allocates the small NV12 image.
+     * @param config As for RgaPreprocess::create(), with a full range source and a rotation of
+     *        180 degrees.
      * @param core The only core the job may use.
      * @param log Logger that the object keeps.
      * @return The converter, or empty when the configuration is rejected, which is logged.
      */
-    static std::optional<RgaForcedLetterbox> create(const LetterboxConfig& config, RgaCore core,
-                                                    const Logger& log);
-
-    /**
-     * @brief Fills the target with the padding value, once per target buffer.
-     * @param target RGB output buffer of targetSize x targetSize x 3 bytes.
-     * @return false when RGA fails, which is logged.
-     */
-    [[nodiscard]] bool fillPadding(const RgaImage& target) const noexcept {
-        return base.fillPadding(target);
-    }
+    static std::optional<RgaForcedPreprocess> create(const PreprocessConfig& config, RgaCore core,
+                                                     const Logger& log);
 
     /**
      * @brief Converts one frame on the chosen core.
      * @param source NV12 frame buffer, of the size in the configuration.
-     * @param target Output buffer, already padded by fillPadding().
-     * @return false when the core rejects the job or fails, which is logged with the RGA message.
+     * @param target RGB888 buffer of the target size.
+     * @return false when the core rejects a call or fails, which is logged with the RGA message.
      */
     [[nodiscard]] bool run(const RgaImage& source, const RgaImage& target) const noexcept;
 
@@ -72,24 +63,22 @@ public:
     }
 
 private:
-    RgaForcedLetterbox(RgaLetterbox&& converter, const LetterboxConfig& config, RgaCore chosen,
-                       Logger logger, std::optional<DmaBuf> stagingBuffer,
-                       std::optional<RgaImage> stagingHandle) noexcept
-        : base{std::move(converter)}, settings{config}, core{chosen}, log{logger},
-          staging{std::move(stagingBuffer)}, stagingImage{std::move(stagingHandle)} {}
+    RgaForcedPreprocess(const PreprocessConfig& config, RgaCore chosen, Logger logger,
+                        DmaBuf smallBuffer, RgaImage smallHandle) noexcept
+        : settings{config}, core{chosen}, log{logger}, small{std::move(smallBuffer)},
+          smallImage{std::move(smallHandle)} {}
 
-    // NV12 full range to RGB888 of the source size, into the staging buffer, on the core.
-    [[nodiscard]] bool convertFullRange(const RgaImage& source, const RgaImage& staged,
-                                        int mask) const noexcept;
+    // One improcess call on the core; a failure is kept and logged with `what`.
+    [[nodiscard]] bool call(const rga_buffer_t& input, const rga_buffer_t& output,
+                            const im_rect& inputRect, const im_rect& outputRect, int usage,
+                            const char* what) const noexcept;
 
-    // Layout and padding only: it is made for a limited range source, so it owns no staging buffer.
-    RgaLetterbox base;
-    LetterboxConfig settings;
+    PreprocessConfig settings;
     RgaCore core;
     Logger log;
     // The buffer is declared before its RGA handle, which is released first.
-    std::optional<DmaBuf> staging;
-    std::optional<RgaImage> stagingImage;
+    DmaBuf small;
+    RgaImage smallImage;
     mutable IM_STATUS failedStatus{IM_STATUS_SUCCESS};
     mutable std::string failedMessage;
 };

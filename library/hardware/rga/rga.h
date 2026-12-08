@@ -8,7 +8,7 @@
 
 #include "color_matrix.h"
 #include "dmabuf.h"
-#include "letterbox_layout.h"
+#include "image_size.h"
 #include "logger.h"
 #include "rotation.h"
 
@@ -48,91 +48,67 @@ private:
     Logger log;
 };
 
-/** @brief What RgaLetterbox converts. */
-struct LetterboxConfig {
-    /** Size of the NV12 camera frame in pixels. */
+/** @brief What RgaPreprocess converts. */
+struct PreprocessConfig {
+    /** Size of the NV12 frame in pixels. */
     ImageSize source{};
     /** Bytes per line of the NV12 frame (Camera::format().bytesPerLine). */
     int sourceStride{0};
-    /** Side of the square RGB output in pixels, the model input size (NpuInfer::inputSide()). */
-    int targetSize{0};
-    /** Rotation of the camera image. */
-    Rotation rotation{Rotation::None};
-    /** Whether the YUV values use the full range 0 to 255 (CameraFormat::fullRange). The
-     *  conversion to RGB differs: a full range image decoded as limited loses the dark and bright
-     *  ends. The RGA improcess() always decodes as limited, so a full range source costs a second
-     *  call (imcvtcolor into a staging buffer of the source size). */
-    bool fullRange{false};
     /** Lines of the luma plane in the source buffer, or 0 for `source.height`. A decoder pads the
      *  height (1088 lines for a 1080 line frame). */
     int sourceVerticalStride{0};
-    /** The matrix of the source. BT.709 is limited range only, and like a full range source it
-     *  takes the staging buffer. */
+    /** Size of the RGB output in pixels, the model input (width, height). */
+    ImageSize target{};
+    /** Rotation of the camera image. */
+    Rotation rotation{Rotation::None};
+    /** Whether the YUV values use the full range 0 to 255 (CameraFormat::fullRange). */
+    bool fullRange{false};
+    /** The matrix of the source. The RGA has no BT.709 full range matrix. */
     ColorMatrix matrix{ColorMatrix::Bt601};
 };
 
 /**
- * @brief Turns an NV12 camera frame into the letterboxed RGB input of the model on the RGA: one
- *        call does the rotation, the scale, the colour conversion and the placement. No CPU work.
+ * @brief Turns an NV12 frame into the RGB input of the model on the RGA, in two calls and no CPU
+ *        work: scale and rotate in NV12 to the model size, then convert that small image to RGB.
  *
- * The output is RGB888, `targetSize` x `targetSize`, with the image placed as
- * rk3588_common.model_io.preprocess places it and the padding set to 114. Move-only: a full
- * range source needs a staging buffer, which the object owns.
+ * The rotated frame must have the proportions of the model input exactly, so the image fills the
+ * input with no padding and a box of the model maps back by one scale (frame width / model
+ * width). The conversion to RGB is done at the model size because only imcvtcolor honours the
+ * range and the matrix (improcess always decodes YUV as BT.601 limited, measured on the board),
+ * and at 768x576 it is cheaper than at the frame size (4.15 against 5.54 ms at 2304x1728).
+ * Move-only: the small NV12 image is a buffer of its own, which the object owns.
  */
-class RgaLetterbox {
+class RgaPreprocess {
 public:
     /**
-     * @brief Checks the configuration and computes the layout.
-     * @param config Source geometry, target size and rotation.
+     * @brief Checks the configuration and allocates the small NV12 buffer.
+     * @param config Source geometry, target size, rotation and colour.
      * @param log Logger that the object keeps for the rest of its life.
-     * @return The converter, or empty when a size is not above 0, a stride is shorter than the
-     *         width or height, or a full range source asks for BT.709, which is logged.
+     * @return The converter, or empty when a size is not above 0 or not even, a stride is shorter
+     *         than the frame, the rotated frame is smaller than the target or has other
+     *         proportions, or a full range source asks for BT.709, which is logged.
      */
-    static std::optional<RgaLetterbox> create(const LetterboxConfig& config, const Logger& log);
-
-    /**
-     * @brief Where the rotated source sits in the output.
-     * @return The layout of the source after rotation. For Rotate90 and Rotate270 the width and
-     *         height of the source are swapped first.
-     */
-    const LetterboxLayout& layout() const noexcept {
-        return placement;
-    }
-
-    /**
-     * @brief Fills the whole target with the padding value 114.
-     * @param target RGB output buffer of targetSize x targetSize x 3 bytes.
-     * @return false when RGA fails, which is logged.
-     *
-     * Call it once per target buffer: run() never writes the padding, so it stays.
-     */
-    [[nodiscard]] bool fillPadding(const RgaImage& target) const noexcept;
+    static std::optional<RgaPreprocess> create(const PreprocessConfig& config, const Logger& log);
 
     /**
      * @brief Converts one frame.
      * @param source NV12 frame buffer, of the size in the configuration.
-     * @param target Output buffer, already padded by fillPadding().
+     * @param target RGB888 buffer of target.width x target.height x 3 bytes.
      * @return false when RGA fails, which is logged. The call waits until the RGA is done.
      */
     [[nodiscard]] bool run(const RgaImage& source, const RgaImage& target) const noexcept;
 
 private:
-    RgaLetterbox(const LetterboxConfig& config, const LetterboxLayout& layout, Logger logger,
-                 std::optional<DmaBuf> stagingBuffer, std::optional<RgaImage> stagingHandle)
-        : settings{config}, placement{layout}, log{logger}, staging{std::move(stagingBuffer)},
-          stagingImage{std::move(stagingHandle)} {}
+    RgaPreprocess(const PreprocessConfig& config, Logger logger, DmaBuf smallBuffer,
+                  RgaImage smallHandle)
+        : settings{config}, log{logger}, small{std::move(smallBuffer)},
+          smallImage{std::move(smallHandle)} {}
 
-    // NV12 to RGB888 of the source size, into the staging buffer, with the range and the matrix of
-    // the configuration.
-    [[nodiscard]] bool convertToRgb(const RgaImage& source, const RgaImage& staged) const noexcept;
-
-    LetterboxConfig settings;
-    LetterboxLayout placement;
+    PreprocessConfig settings;
     Logger log;
-    // Only for a full range or BT.709 source. The buffer is declared first so that it outlives its
-    // handle.
-    std::optional<DmaBuf> staging;
-    std::optional<RgaImage> stagingImage;
+    // The buffer is declared first so that it outlives its handle.
+    DmaBuf small;
+    RgaImage smallImage;
 };
 
 /** @brief What RgaSnapshot copies. */

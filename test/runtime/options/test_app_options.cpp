@@ -1,7 +1,7 @@
-// parseOptions: defaults, every flag, the ranges, and the failures (unknown flag, missing value,
-// missing --model, bad values), and the config file (keys, order, paths, refusals). Needs only the
-// command line, but links the board libraries whose constants are the defaults. Exit code 0 when
-// every check passes.
+// parseOptions: defaults, every flag, the ranges, the frame size rules, and the failures (unknown
+// flag, missing value, missing --model or size, bad values), and the config file (keys, order,
+// paths, refusals). Needs only the command line, but links the board libraries whose constants are
+// the defaults. Exit code 0 when every check passes.
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -21,38 +21,34 @@
 
 namespace {
 constexpr float confidenceTolerance{1e-6F};
-// The values of the every-flag test, as numbers and as the text on the command line.
-constexpr int customWidth{1280};
-constexpr int customHeight{720};
+// The frame size given to every parse that is not about the size, and the values of the
+// every-flag test, as numbers and as the text on the command line.
+constexpr int frameWidth{2304};
+constexpr int frameHeight{1728};
+constexpr int customWidth{1152};
+constexpr int customHeight{864};
 constexpr int customKbps{8000};
 constexpr int customQuality{75};
 constexpr double customHold{2.5};
 constexpr double customGap{0.25};
 constexpr float customConfidence{0.4F};
 constexpr std::int64_t customFrames{300};
-constexpr double customStats{5.0};
-constexpr int repeatedWidth{640};
+constexpr double customLogEvery{5.0};
 constexpr double customStorage{1.5};
 constexpr int customDays{7};
 constexpr double expectedMinFree{2.0};
 constexpr double expectedArchiveMinFree{3.0};
+constexpr double expectedDemoMinFree{3.0};
 constexpr double customMinFree{1.0};
-constexpr double expectedSessionMinFree{3.0};
-constexpr double customSessionMinFree{0.5};
+constexpr double customDemoMinFree{0.5};
 constexpr double customArchiveMinFree{4.5};
 constexpr double customSegment{30.0};
 constexpr double customArchiveStorage{2.5};
 constexpr int customArchiveDays{3};
-constexpr int customImageH{540};
-constexpr int customImageHalf{600};
-constexpr int customClipH{480};
-constexpr int customArchiveH{360};
-constexpr int customSessionH{720};
 constexpr double customPre{2.5};
 constexpr double customPost{7.0};
 constexpr double fileClipPost{8.0};
 constexpr double realTolerance{1e-9};
-constexpr int otherWidth{1000};
 constexpr std::size_t oversizedConfigBytes{71680U};
 
 class Check {
@@ -80,11 +76,18 @@ bool near(double left, double right) {
 }
 
 // The command line `program` followed by `rest`, parsed with a logger that stays quiet.
-ParseResult parse(const std::vector<const char*>& rest) {
+ParseResult parseBare(const std::vector<const char*>& rest) {
     const Logger quiet{"OPTIONS", LogLevel::None};
     std::vector<const char*> args{"program"};
     args.insert(args.end(), rest.begin(), rest.end());
     return parseOptions(args, "", quiet);
+}
+
+// The same with the frame size 2304x1728 first, so that `rest` can change it.
+ParseResult parse(const std::vector<const char*>& rest) {
+    std::vector<const char*> args{"--camera-width", "2304", "--camera-height", "1728"};
+    args.insert(args.end(), rest.begin(), rest.end());
+    return parseBare(args);
 }
 
 namespace fs = std::filesystem;
@@ -97,36 +100,39 @@ ParseResult parseIn(const std::string& baseDir, const std::vector<const char*>& 
     return parseOptions(args, baseDir, quiet);
 }
 
+// parseIn with the frame size on the command line, for the checks that are not about the size.
+ParseResult parseInSized(const std::string& baseDir, const std::vector<const char*>& rest) {
+    std::vector<const char*> args{"--camera-width", "2304", "--camera-height", "1728"};
+    args.insert(args.end(), rest.begin(), rest.end());
+    return parseIn(baseDir, args);
+}
+
 void checkDefaults(Check& check) {
     const ParseResult result{parse({"--model", "m.rknn"})};
-    check.expect(result.status == ParseStatus::Run, "a model alone is enough");
+    check.expect(result.status == ParseStatus::Run, "a model and the frame size are enough");
     const AppOptions& options{result.options};
     check.expect(options.modelPath == "m.rknn", "the model path");
+    check.expect(options.inputSource == InputSource::Camera && options.demoPath.empty(),
+                 "default source: the camera");
     check.expect(options.cameraNode == defaultCameraNode, "default node");
-    check.expect(options.width == defaultCameraWidth && options.height == defaultCameraHeight,
-                 "default size");
+    check.expect(options.width == frameWidth && options.height == frameHeight, "the given size");
     check.expect(options.rotation == Rotation::None, "default rotation");
+    check.expect(options.demoOutputDir == defaultSessionRoot &&
+                     near(options.demoMinFreeGb, expectedDemoMinFree),
+                 "default demo output: /data/sessions, 3 GB floor");
     check.expect(options.outputDir == defaultViolationRoot, "default output folder");
     check.expect(options.videoKbps == defaultVideoKbps, "default bitrate");
     check.expect(options.jpegQuality == defaultJpegQuality, "default quality");
     check.expect(near(options.holdSeconds, defaultHoldSeconds), "default hold");
     check.expect(near(options.gapSeconds, defaultGapSeconds), "default gap");
-    check.expect(options.minConfidence > defaultViolationConfidence - confidenceTolerance &&
-                     options.minConfidence < defaultViolationConfidence + confidenceTolerance,
+    check.expect(options.minConfidence > defaultPartConfidence - confidenceTolerance &&
+                     options.minConfidence < defaultPartConfidence + confidenceTolerance,
                  "default confidence");
     check.expect(near(options.clipPreSeconds, defaultClipPreSeconds) &&
                      near(options.clipPostSeconds, defaultClipPostSeconds),
                  "default clip times");
     check.expect(options.violation && options.violationImage && options.violationClip,
                  "default violations: stored with images and clip");
-    check.expect(!options.violationImageDownscale && !options.violationClipDownscale &&
-                     !options.archiveDownscale && !options.sessionDownscale,
-                 "default: nothing is scaled down");
-    check.expect(options.violationImageHeight == defaultImageDownscaleHeight &&
-                     options.violationClipHeight == defaultVideoDownscaleHeight &&
-                     options.archiveHeight == defaultVideoDownscaleHeight &&
-                     options.sessionHeight == defaultVideoDownscaleHeight,
-                 "default heights: 720 for images, 1080 for video");
     check.expect(options.fileFormat == VideoFormat::H265, "default file format: h265");
     check.expect(near(options.maxStorageGb, defaultMaxStorageGb) &&
                      options.keepDays == defaultKeepDays,
@@ -139,26 +145,78 @@ void checkDefaults(Check& check) {
                      near(options.archiveMaxStorageGb, defaultArchiveMaxStorageGb) &&
                      options.archiveKeepDays == defaultArchiveKeepDays,
                  "default archive: off, /data/archive, 60 s, 5 GB, 7 days");
-    check.expect(!options.session && options.sessionDir == defaultSessionRoot &&
-                     near(options.sessionMinFreeGb, expectedSessionMinFree),
-                 "default session: off, /data/sessions, 3 GB floor");
     check.expect(!options.stream && options.streamUrl == defaultStreamUrl,
                  "default stream: off, rtsp://127.0.0.1:8554/live");
-    check.expect(options.frames == 0, "default: no frame limit");
-    check.expect(near(options.statsSeconds, defaultStatsSeconds), "default statistics period");
+    check.expect(options.maxFrames == 0, "default: no frame limit");
+    check.expect(near(options.logEverySeconds, defaultLogEverySeconds),
+                 "default statistics period");
+}
+
+// The frame size: required, a multiple of 16, 4:3.
+void checkFrameSize(Check& check) {
+    struct Size {
+        const char* width;
+        const char* height;
+        ParseStatus status;
+        const char* what;
+    };
+    constexpr ParseStatus run{ParseStatus::Run};
+    constexpr ParseStatus invalid{ParseStatus::Invalid};
+    const std::vector<Size> sizes{
+        {"2304", "1728", run, "size 2304x1728"},
+        {"1152", "864", run, "size 1152x864"},
+        {"768", "576", run, "size 768x576"},
+        {"4160", "3120", run, "size 4160x3120"},
+        {"16384", "12288", run, "the largest side"},
+        {"1920", "1080", invalid, "16:9 is refused"},
+        {"2304", "1296", invalid, "a height that is not 3/4 of the width"},
+        {"2304", "2304", invalid, "a square"},
+        {"1000", "750", invalid, "4:3 but not a multiple of 16"},
+        {"2300", "1725", invalid, "a width that is not a multiple of 16"},
+        {"0", "0", invalid, "size 0"},
+        {"8", "6", invalid, "a side below 16"},
+        {"16400", "12300", invalid, "a side above the limit"},
+        {"-2304", "1728", invalid, "a negative width"},
+        {"2304x", "1728", invalid, "a width with trailing text"},
+        {"abc", "1728", invalid, "a width that is not a number"},
+        {"2304.0", "1728", invalid, "a real width"},
+    };
+    for (const Size& size : sizes) {
+        check.expect(parseBare({"--model", "m", "--camera-width", size.width, "--camera-height",
+                                size.height})
+                             .status == size.status,
+                     size.what);
+    }
+    check.expect(parseBare({"--model", "m"}).status == invalid, "the size is required");
+    check.expect(parseBare({"--model", "m", "--camera-width", "2304"}).status == invalid,
+                 "the width alone is not enough");
+    check.expect(parseBare({"--model", "m", "--camera-height", "1728"}).status == invalid,
+                 "the height alone is not enough");
+    const ParseResult twice{parse({"--model", "m", "--camera-width", "1024", "--camera-width",
+                                   "1152", "--camera-height", "864"})};
+    check.expect(twice.status == run && twice.options.width == customWidth,
+                 "a flag given twice keeps the last value");
 }
 
 void checkEveryFlag(Check& check) {
     const ParseResult result{parse({"--model",
                                     "a.rknn",
-                                    "--node",
+                                    "--source",
+                                    "camera",
+                                    "--camera-node",
                                     "/dev/video0",
-                                    "--width",
-                                    "1280",
-                                    "--height",
-                                    "720",
-                                    "--rotation",
+                                    "--camera-width",
+                                    "1152",
+                                    "--camera-height",
+                                    "864",
+                                    "--camera-rotation",
                                     "180",
+                                    "--demo-path",
+                                    "/videos",
+                                    "--demo-output-dir",
+                                    "/mnt/usb/demo",
+                                    "--demo-min-free-gb",
+                                    "0.5",
                                     "--violation",
                                     "false",
                                     "--violation-output-dir",
@@ -167,22 +225,6 @@ void checkEveryFlag(Check& check) {
                                     "false",
                                     "--violation-clip",
                                     "false",
-                                    "--violation-image-downscale",
-                                    "true",
-                                    "--violation-image-downscale-height",
-                                    "540",
-                                    "--violation-clip-downscale",
-                                    "true",
-                                    "--violation-clip-downscale-height",
-                                    "480",
-                                    "--archive-downscale",
-                                    "true",
-                                    "--archive-downscale-height",
-                                    "360",
-                                    "--session-downscale",
-                                    "true",
-                                    "--session-downscale-height",
-                                    "720",
                                     "--file-format",
                                     "mp4",
                                     "--video-kbps",
@@ -217,34 +259,27 @@ void checkEveryFlag(Check& check) {
                                     "3",
                                     "--archive-min-free-gb",
                                     "4.5",
-                                    "--session",
-                                    "true",
-                                    "--session-output-dir",
-                                    "/mnt/usb/sessions",
-                                    "--session-min-free-gb",
-                                    "0.5",
                                     "--stream",
                                     "true",
                                     "--stream-url",
                                     "rtsp://10.0.0.2:8554/cam",
-                                    "--frames",
+                                    "--max-frames",
                                     "300",
-                                    "--stats-seconds",
+                                    "--log-every-seconds",
                                     "5"})};
     check.expect(result.status == ParseStatus::Run, "every flag together");
     const AppOptions& options{result.options};
-    check.expect(options.cameraNode == "/dev/video0", "--node");
+    check.expect(options.inputSource == InputSource::Camera, "--source camera");
+    check.expect(options.cameraNode == "/dev/video0", "--camera-node");
     check.expect(options.width == customWidth && options.height == customHeight,
-                 "--width and --height");
-    check.expect(options.rotation == Rotation::Rotate180, "--rotation");
+                 "--camera-width and --camera-height");
+    check.expect(options.rotation == Rotation::Rotate180, "--camera-rotation");
+    check.expect(options.demoPath == "/videos" && options.demoOutputDir == "/mnt/usb/demo" &&
+                     near(options.demoMinFreeGb, customDemoMinFree),
+                 "--demo-path, --demo-output-dir and --demo-min-free-gb");
     check.expect(options.outputDir == "/tmp/out", "--violation-output-dir");
     check.expect(!options.violation && !options.violationImage && !options.violationClip,
                  "--violation, --violation-image and --violation-clip");
-    check.expect(options.violationImageDownscale && options.violationImageHeight == customImageH &&
-                     options.violationClipDownscale && options.violationClipHeight == customClipH &&
-                     options.archiveDownscale && options.archiveHeight == customArchiveH &&
-                     options.sessionDownscale && options.sessionHeight == customSessionH,
-                 "the four downscale switches and heights");
     check.expect(options.fileFormat == VideoFormat::Mp4, "--file-format");
     check.expect(options.videoKbps == customKbps, "--video-kbps");
     check.expect(options.jpegQuality == customQuality, "--jpeg-quality");
@@ -266,13 +301,10 @@ void checkEveryFlag(Check& check) {
                      near(options.archiveMaxStorageGb, customArchiveStorage) &&
                      options.archiveKeepDays == customArchiveDays,
                  "--archive and its flags");
-    check.expect(options.session && options.sessionDir == "/mnt/usb/sessions" &&
-                     near(options.sessionMinFreeGb, customSessionMinFree),
-                 "--session and its flags");
     check.expect(options.stream && options.streamUrl == "rtsp://10.0.0.2:8554/cam",
                  "--stream and --stream-url");
-    check.expect(options.frames == customFrames, "--frames");
-    check.expect(near(options.statsSeconds, customStats), "--stats-seconds");
+    check.expect(options.maxFrames == customFrames, "--max-frames");
+    check.expect(near(options.logEverySeconds, customLogEvery), "--log-every-seconds");
 }
 
 struct Case {
@@ -281,7 +313,7 @@ struct Case {
     const char* what{nullptr};
 };
 
-// Each of these must be refused, or accepted at its limit.
+// Each of these must be refused, or accepted at its limit. The frame size is given first.
 std::vector<Case> cases() {
     constexpr ParseStatus run{ParseStatus::Run};
     constexpr ParseStatus invalid{ParseStatus::Invalid};
@@ -292,20 +324,12 @@ std::vector<Case> cases() {
         {{"--model", "m", "--help"}, help, "--help after a flag"},
         {{"--model", "m", "--bogus", "1"}, invalid, "unknown flag"},
         {{"--model"}, invalid, "a flag without a value"},
-        {{"--model", "m", "--width"}, invalid, "the last flag without a value"},
+        {{"--model", "m", "--camera-width"}, invalid, "the last flag without a value"},
         {{"--model", ""}, invalid, "an empty model path"},
-        {{"--model", "m", "--node", ""}, invalid, "an empty node"},
+        {{"--model", "m", "--camera-node", ""}, invalid, "an empty node"},
         {{"--model", "m", "--violation-output-dir", ""}, invalid, "an empty output folder"},
-        {{"--model", "m", "--width", "0"}, invalid, "width 0"},
-        {{"--model", "m", "--width", "1281"}, invalid, "odd width"},
-        {{"--model", "m", "--width", "16386"}, invalid, "width above the limit"},
-        {{"--model", "m", "--width", "16384"}, run, "width at the limit"},
-        {{"--model", "m", "--width", "12x"}, invalid, "width with trailing text"},
-        {{"--model", "m", "--width", "abc"}, invalid, "width that is not a number"},
-        {{"--model", "m", "--height", "-2"}, invalid, "negative height"},
-        {{"--model", "m", "--height", "719"}, invalid, "odd height"},
-        {{"--model", "m", "--rotation", "45"}, invalid, "rotation 45"},
-        {{"--model", "m", "--rotation", "270"}, run, "rotation 270"},
+        {{"--model", "m", "--camera-rotation", "45"}, invalid, "rotation 45"},
+        {{"--model", "m", "--camera-rotation", "270"}, run, "rotation 270"},
         {{"--model", "m", "--video-kbps", "0"}, invalid, "bitrate 0"},
         {{"--model", "m", "--video-kbps", "200001"}, invalid, "bitrate above the limit"},
         {{"--model", "m", "--video-kbps", "200000"}, run, "bitrate at the limit"},
@@ -342,15 +366,13 @@ std::vector<Case> cases() {
           "--violation-clip-post-seconds", "0"},
          run,
          "no violations stored: the clip times do not matter"},
-        {{"--model", "m", "--input-source", "file", "--input-path", "demo", "--session", "true",
-          "--violation-clip-pre-seconds", "0", "--violation-clip-post-seconds", "0"},
+        {{"--model", "m", "--source", "demo", "--demo-path", "demo", "--violation-clip-pre-seconds",
+          "0", "--violation-clip-post-seconds", "0"},
          run,
          "demo: the violations are off, so the clip times do not matter"},
         {{"--model", "m", "--violation-clip-post-seconds", "-0.5"}, invalid, "negative post time"},
         {{"--model", "m", "--violation-clip-post-seconds", "60.5"}, invalid, "post above limit"},
         {{"--model", "m", "--violation-clip-post-seconds", "x"}, invalid, "post time not a number"},
-        {{"--model", "m", "--clip-pre-seconds", "5"}, invalid, "the old --clip-pre-seconds"},
-        {{"--model", "m", "--clip-post-seconds", "5"}, invalid, "the old --clip-post-seconds"},
         {{"--model", "m", "--violation", "true"}, run, "--violation true"},
         {{"--model", "m", "--violation", "false"}, run, "--violation false"},
         {{"--model", "m", "--violation", "1"}, invalid, "--violation 1"},
@@ -367,28 +389,6 @@ std::vector<Case> cases() {
         {{"--model", "m", "--file-format", ""}, invalid, "an empty format"},
         {{"--model", "m", "--file-format", ".mp4"}, invalid, "a format with a dot"},
         {{"--model", "m", "--file-format"}, invalid, "--file-format without a value"},
-        {{"--model", "m", "--session-format", "mp4"}, invalid, "the old --session-format"},
-        {{"--model", "m", "--archive-format", "mp4"}, invalid, "the old --archive-format"},
-        {{"--model", "m", "--violation-clip-format", "mp4"}, invalid, "the old clip format flag"},
-        {{"--model", "m", "--archive-downscale", "true"}, run, "--archive-downscale true"},
-        {{"--model", "m", "--archive-downscale", "1"}, invalid, "--archive-downscale 1"},
-        {{"--model", "m", "--session-downscale", "TRUE"}, invalid, "--session-downscale capitals"},
-        {{"--model", "m", "--violation-image-downscale", ""}, invalid, "image downscale empty"},
-        {{"--model", "m", "--violation-clip-downscale", "yes"}, invalid, "clip downscale yes"},
-        {{"--model", "m", "--archive-downscale-height", "1080"}, run, "a height of 1080"},
-        {{"--model", "m", "--archive-downscale-height", "240"}, run, "the lowest height"},
-        {{"--model", "m", "--archive-downscale-height", "238"}, invalid, "a height below 240"},
-        {{"--model", "m", "--archive-downscale-height", "0"}, invalid, "height 0"},
-        {{"--model", "m", "--archive-downscale-height", "-720"}, invalid, "a negative height"},
-        {{"--model", "m", "--archive-downscale-height", "721"}, invalid, "an odd height"},
-        {{"--model", "m", "--archive-downscale-height", "16384"}, run, "the largest height"},
-        {{"--model", "m", "--archive-downscale-height", "16386"}, invalid, "a height too large"},
-        {{"--model", "m", "--session-downscale-height", "720.5"}, invalid, "a real height"},
-        {{"--model", "m", "--session-downscale-height", "720p"}, invalid, "a height with text"},
-        {{"--model", "m", "--violation-image-downscale-height", "720"}, run, "image height 720"},
-        {{"--model", "m", "--violation-image-downscale-height", "100"}, invalid, "image too low"},
-        {{"--model", "m", "--violation-clip-downscale-height", "1080"}, run, "clip height 1080"},
-        {{"--model", "m", "--violation-clip-downscale-height", ""}, invalid, "clip height empty"},
         {{"--model", "m", "--max-storage-gb", "0"}, invalid, "storage 0"},
         {{"--model", "m", "--max-storage-gb", "-1"}, invalid, "negative storage"},
         {{"--model", "m", "--max-storage-gb", "100001"}, invalid, "storage above the limit"},
@@ -406,15 +406,12 @@ std::vector<Case> cases() {
         {{"--model", "m", "--archive", "yes"}, invalid, "--archive yes"},
         {{"--model", "m", "--archive", "TRUE"}, invalid, "--archive in capitals"},
         {{"--model", "m", "--archive", ""}, invalid, "--archive with an empty value"},
-        {{"--model", "m", "--output-dir", "/x"}, invalid, "the old --output-dir"},
         {{"--model", "m", "--stream", "true"}, run, "--stream true"},
         {{"--model", "m", "--stream", "false"}, run, "--stream false"},
         {{"--model", "m", "--stream"}, invalid, "--stream without a value"},
         {{"--model", "m", "--stream", "1"}, invalid, "--stream 1"},
         {{"--model", "m", "--stream", "TRUE"}, invalid, "--stream in capitals"},
         {{"--model", "m", "--stream-url", ""}, invalid, "an empty stream address"},
-        {{"--model", "m", "--record-dir", "/x"}, invalid, "the old --record-dir"},
-        {{"--model", "m", "--record", "true"}, invalid, "the old --record flag"},
         {{"--model", "m", "--archive-output-dir", ""}, invalid, "an empty archive folder"},
         {{"--model", "m", "--archive-segment-seconds", "0"}, invalid, "segment 0"},
         {{"--model", "m", "--archive-segment-seconds", "3601"}, invalid, "segment above the limit"},
@@ -433,20 +430,32 @@ std::vector<Case> cases() {
         {{"--model", "m", "--archive-min-free-gb", "-0.5"}, invalid, "archive floor below 0"},
         {{"--model", "m", "--archive-min-free-gb", "100001"}, invalid, "archive floor above"},
         {{"--model", "m", "--archive-min-free-gb", "0"}, run, "archive floor 0 (off)"},
-        {{"--model", "m", "--session", "true"}, run, "--session true"},
-        {{"--model", "m", "--session", "false"}, run, "--session false"},
-        {{"--model", "m", "--session"}, invalid, "--session without a value"},
-        {{"--session", "--model", "m"}, invalid, "--session followed by a flag"},
-        {{"--model", "m", "--session", "1"}, invalid, "--session 1"},
-        {{"--model", "m", "--session", "TRUE"}, invalid, "--session in capitals"},
-        {{"--model", "m", "--session-output-dir", ""}, invalid, "an empty session folder"},
-        {{"--model", "m", "--session-min-free-gb", "-1"}, invalid, "session floor below 0"},
-        {{"--model", "m", "--session-min-free-gb", "100001"}, invalid, "session floor above"},
-        {{"--model", "m", "--session-min-free-gb", "0"}, run, "session floor 0 (off)"},
-        {{"--model", "m", "--frames", "-1"}, invalid, "negative frame count"},
-        {{"--model", "m", "--frames", "0"}, run, "frame count 0"},
-        {{"--model", "m", "--stats-seconds", "0"}, invalid, "statistics period 0"},
-        {{"--model", "m", "--stats-seconds", "0.5"}, run, "statistics period 0.5"},
+        {{"--model", "m", "--demo-output-dir", ""}, invalid, "an empty demo folder"},
+        {{"--model", "m", "--demo-min-free-gb", "-1"}, invalid, "demo floor below 0"},
+        {{"--model", "m", "--demo-min-free-gb", "100001"}, invalid, "demo floor above"},
+        {{"--model", "m", "--demo-min-free-gb", "0"}, run, "demo floor 0 (off)"},
+        {{"--model", "m", "--max-frames", "-1"}, invalid, "negative frame count"},
+        {{"--model", "m", "--max-frames", "0"}, run, "frame count 0"},
+        {{"--model", "m", "--log-every-seconds", "0"}, invalid, "statistics period 0"},
+        {{"--model", "m", "--log-every-seconds", "0.5"}, run, "statistics period 0.5"},
+        // Flags of the layout before the fixed 4:3 chain.
+        {{"--model", "m", "--width", "2304"}, invalid, "the old --width"},
+        {{"--model", "m", "--height", "1728"}, invalid, "the old --height"},
+        {{"--model", "m", "--node", "/dev/video0"}, invalid, "the old --node"},
+        {{"--model", "m", "--rotation", "180"}, invalid, "the old --rotation"},
+        {{"--model", "m", "--input-source", "file"}, invalid, "the old --input-source"},
+        {{"--model", "m", "--input-path", "demo"}, invalid, "the old --input-path"},
+        {{"--model", "m", "--session", "true"}, invalid, "the old --session"},
+        {{"--model", "m", "--session-output-dir", "/x"}, invalid, "the old --session-output-dir"},
+        {{"--model", "m", "--archive-downscale", "true"}, invalid, "the old --archive-downscale"},
+        {{"--model", "m", "--violation-image-downscale-height", "720"},
+         invalid,
+         "the old image downscale height"},
+        {{"--model", "m", "--frames", "10"}, invalid, "the old --frames"},
+        {{"--model", "m", "--stats-seconds", "1"}, invalid, "the old --stats-seconds"},
+        {{"--model", "m", "--output-dir", "/x"}, invalid, "the old --output-dir"},
+        {{"--model", "m", "--clip-pre-seconds", "5"}, invalid, "the old --clip-pre-seconds"},
+        {{"--model", "m", "--record", "true"}, invalid, "the old --record flag"},
     };
 }
 
@@ -454,9 +463,6 @@ void checkCases(Check& check) {
     for (const Case& item : cases()) {
         check.expect(parse(item.args).status == item.status, item.what);
     }
-    const ParseResult twice{parse({"--model", "m", "--width", "1280", "--width", "640"})};
-    check.expect(twice.status == ParseStatus::Run && twice.options.width == repeatedWidth,
-                 "a flag given twice keeps the last value");
 }
 std::optional<fs::path> makeRoot() {
     std::error_code error;
@@ -483,43 +489,39 @@ std::string writeFile(const fs::path& path, const std::string& text) {
     return path.string();
 }
 
-// Every key of the config file, with the values of the every-flag test.
+// Every key of the config file, with the values of the every-flag test, in the order of the data.
 constexpr const char* everyKeyConfig{R"({
+  "source": {
+    "type": "camera",
+    "camera": {"node": "/dev/video0", "width": 1152, "height": 864, "rotation": 180},
+    "demo": {"path": "/videos", "output_dir": "/tmp/demo", "min_free_gb": 0.5}
+  },
   "model": "/models/a.rknn",
-  "camera": {"node": "/dev/video0", "width": 1280, "height": 720, "rotation": 180},
-  "encode": {"video_kbps": 8000, "jpeg_quality": 75, "file_format": "mp4"},
   "rule": {"hold_seconds": 2.5, "gap_seconds": 0.25, "min_confidence": 0.4},
-  "violation": {
-    "enabled": false,
-    "output_dir": "/tmp/out",
-    "max_storage_gb": 1.5,
-    "keep_days": 7,
-    "min_free_gb": 1,
-    "image": {"enabled": false, "downscale": {"enabled": true, "height": 540}},
-    "clip": {
+  "output": {
+    "video_kbps": 8000,
+    "jpeg_quality": 75,
+    "file_format": "mp4",
+    "violation": {
       "enabled": false,
-      "pre_seconds": 2.5,
-      "post_seconds": 7,
-      "downscale": {"enabled": true, "height": 480}
-    }
+      "output_dir": "/tmp/out",
+      "max_storage_gb": 1.5,
+      "keep_days": 7,
+      "min_free_gb": 1,
+      "image": false,
+      "clip": {"enabled": false, "pre_seconds": 2.5, "post_seconds": 7}
+    },
+    "archive": {
+      "enabled": true,
+      "output_dir": "/tmp/rec",
+      "segment_seconds": 30,
+      "max_storage_gb": 2.5,
+      "keep_days": 3,
+      "min_free_gb": 4.5
+    },
+    "stream": {"enabled": true, "url": "rtsp://10.0.0.2:8554/cam"}
   },
-  "archive": {
-    "enabled": true,
-    "output_dir": "/tmp/rec",
-    "segment_seconds": 30,
-    "max_storage_gb": 2.5,
-    "keep_days": 3,
-    "min_free_gb": 4.5,
-    "downscale": {"enabled": true, "height": 360}
-  },
-  "session": {
-    "enabled": true,
-    "output_dir": "/tmp/sess",
-    "min_free_gb": 0.5,
-    "downscale": {"enabled": true, "height": 720}
-  },
-  "stream": {"enabled": true, "url": "rtsp://10.0.0.2:8554/cam"},
-  "run": {"frames": 300, "stats_seconds": 5}
+  "run": {"max_frames": 300, "log_every_seconds": 5}
 })"};
 
 // Whether `text` is the text of one of the strings that the result keeps (not a copy that moved).
@@ -533,39 +535,35 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
     const ParseResult result{parseIn(root.string(), {})};
     check.expect(result.status == ParseStatus::Run, "the default config file gives every option");
     const AppOptions& options{result.options};
-    check.expect(options.modelPath == "/models/a.rknn" && options.cameraNode == "/dev/video0" &&
+    check.expect(options.inputSource == InputSource::Camera &&
+                     options.modelPath == "/models/a.rknn" && options.cameraNode == "/dev/video0" &&
                      options.width == customWidth && options.height == customHeight &&
                      options.rotation == Rotation::Rotate180,
-                 "config: model and camera");
+                 "config: source.type, source.camera and model");
+    check.expect(options.demoPath == "/videos" && options.demoOutputDir == "/tmp/demo" &&
+                     near(options.demoMinFreeGb, customDemoMinFree),
+                 "config: source.demo");
     check.expect(options.videoKbps == customKbps && options.jpegQuality == customQuality &&
                      near(options.holdSeconds, customHold) && near(options.gapSeconds, customGap) &&
                      near(options.minConfidence, customConfidence),
-                 "config: encode and rule");
+                 "config: output encoding and rule");
     check.expect(!options.violation && !options.violationImage && !options.violationClip,
-                 "config: violation.enabled, violation.image and violation.clip");
-    check.expect(options.violationImageDownscale && options.violationImageHeight == customImageH &&
-                     options.violationClipDownscale && options.violationClipHeight == customClipH &&
-                     options.archiveDownscale && options.archiveHeight == customArchiveH &&
-                     options.sessionDownscale && options.sessionHeight == customSessionH,
-                 "config: the downscale groups of image, clip, archive and session");
-    check.expect(options.fileFormat == VideoFormat::Mp4, "config: encode.file_format");
+                 "config: violation.enabled, violation.image and violation.clip.enabled");
+    check.expect(options.fileFormat == VideoFormat::Mp4, "config: output.file_format");
     check.expect(options.outputDir == "/tmp/out" && near(options.clipPreSeconds, customPre) &&
                      near(options.clipPostSeconds, customPost) &&
                      near(options.maxStorageGb, customStorage) && options.keepDays == customDays &&
                      near(options.minFreeGb, customMinFree),
-                 "config: violation");
+                 "config: output.violation");
     check.expect(options.archive && options.archiveDir == "/tmp/rec" &&
                      near(options.archiveSegmentSeconds, customSegment) &&
                      near(options.archiveMaxStorageGb, customArchiveStorage) &&
                      options.archiveKeepDays == customArchiveDays &&
                      near(options.archiveMinFreeGb, customArchiveMinFree),
-                 "config: archive");
-    check.expect(options.session && options.sessionDir == "/tmp/sess" &&
-                     near(options.sessionMinFreeGb, customSessionMinFree),
-                 "config: session");
+                 "config: output.archive");
     check.expect(options.stream && options.streamUrl == "rtsp://10.0.0.2:8554/cam",
-                 "config: stream");
-    check.expect(options.frames == customFrames && near(options.statsSeconds, customStats),
+                 "config: output.stream");
+    check.expect(options.maxFrames == customFrames && near(options.logEverySeconds, customLogEvery),
                  "config: run");
     check.expect(
         keptByResult(result, options.modelPath) && keptByResult(result, options.cameraNode) &&
@@ -581,172 +579,175 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
 }
 
 void checkConfigOrder(Check& check, const fs::path& root) {
-    writeDefaultConfig(
-        root,
-        R"({"model": "m", "camera": {"width": 1280, "node": "/a"}, "archive": {"enabled": true}})");
+    writeDefaultConfig(root, R"({"model": "m",
+        "source": {"camera": {"width": 1152, "height": 864, "node": "/a"}},
+        "output": {"archive": {"enabled": true}}})");
     const ParseResult fromFile{parseIn(root.string(), {})};
     check.expect(fromFile.status == ParseStatus::Run && fromFile.options.width == customWidth &&
                      fromFile.options.archive && fromFile.options.cameraNode == "/a",
                  "the file gives the values it names");
-    check.expect(near(fromFile.options.holdSeconds, defaultHoldSeconds) &&
-                     fromFile.options.height == defaultCameraHeight,
+    check.expect(near(fromFile.options.holdSeconds, defaultHoldSeconds),
                  "the rest stay at the defaults");
 
     const ParseResult overridden{
-        parseIn(root.string(), {"--width", "640", "--model", "other", "--node", "/b"})};
-    check.expect(
-        overridden.status == ParseStatus::Run && overridden.options.width == repeatedWidth &&
-            overridden.options.modelPath == "other" && overridden.options.cameraNode == "/b",
-        "the command line wins over the file");
+        parseIn(root.string(), {"--camera-width", "2304", "--camera-height", "1728", "--model",
+                                "other", "--camera-node", "/b"})};
+    check.expect(overridden.status == ParseStatus::Run && overridden.options.width == frameWidth &&
+                     overridden.options.modelPath == "other" &&
+                     overridden.options.cameraNode == "/b",
+                 "the command line wins over the file");
     check.expect(overridden.options.archive, "a key the command line does not give stays");
     check.expect(!parseIn(root.string(), {"--archive", "false"}).options.archive,
                  "--archive false turns off what the file turned on");
+    check.expect(parseIn(root.string(), {"--camera-width", "2304"}).status == ParseStatus::Invalid,
+                 "a width of the command line that breaks 4:3 with the height of the file");
 
-    const ParseResult twice{parseIn(root.string(), {"--width", "800", "--width", "640"})};
-    check.expect(twice.options.width == repeatedWidth, "the last of two command line values wins");
-
-    writeDefaultConfig(root, R"({"model": "m", "camera": {"width": 1280, "width": 640}})");
+    writeDefaultConfig(root, R"({"model": "m",
+        "source": {"camera": {"width": 1024, "width": 1152, "height": 864}}})");
     const ParseResult repeated{parseIn(root.string(), {})};
-    check.expect(repeated.status == ParseStatus::Run && repeated.options.width == repeatedWidth,
+    check.expect(repeated.status == ParseStatus::Run && repeated.options.width == customWidth,
                  "the last of two keys wins");
-    writeDefaultConfig(root,
-                       R"({"model": "m", "camera": {"width": 1280}, "camera": {"height": 720}})");
+    writeDefaultConfig(root, R"({"model": "m", "source": {"camera": {"width": 1152}},
+                                 "source": {"camera": {"height": 864}}})");
     const ParseResult split{parseIn(root.string(), {})};
     check.expect(split.status == ParseStatus::Run && split.options.width == customWidth &&
                      split.options.height == customHeight,
                  "a group given in two parts");
 
-    writeDefaultConfig(root, R"({"model": "m", "archive": {"enabled": false}})");
-    check.expect(!parseIn(root.string(), {}).options.archive, "archive false stays off");
-    check.expect(parseIn(root.string(), {"--archive", "true"}).options.archive,
+    writeDefaultConfig(root, R"({"model": "m", "output": {"archive": {"enabled": false}}})");
+    check.expect(!parseInSized(root.string(), {}).options.archive, "archive false stays off");
+    check.expect(parseInSized(root.string(), {"--archive", "true"}).options.archive,
                  "--archive true turns on what the file left off");
-    writeDefaultConfig(root, R"({"model": "m", "violation": {"clip": {"enabled": false}}})");
-    check.expect(!parseIn(root.string(), {}).options.violationClip, "clip false from the file");
-    check.expect(parseIn(root.string(), {"--violation-clip", "true"}).options.violationClip,
-                 "--violation-clip true turns on what the file left off");
     writeDefaultConfig(root,
-                       R"({"model": "m", "violation": {"image": {"downscale": {"height": 600}}}})");
-    check.expect(parseIn(root.string(), {}).options.violationImageHeight == customImageHalf &&
-                     !parseIn(root.string(), {}).options.violationImageDownscale,
-                 "a height from the file does not turn the downscale on");
-    check.expect(parseIn(root.string(), {"--violation-image-downscale", "true"})
-                     .options.violationImageDownscale,
-                 "--violation-image-downscale true turns it on");
-    writeDefaultConfig(root, R"({"model": "m", "violation": {"clip": {"post_seconds": 8}}})");
-    check.expect(near(parseIn(root.string(), {}).options.clipPostSeconds, fileClipPost),
+                       R"({"model": "m", "output": {"violation": {"clip": {"enabled": false}}}})");
+    check.expect(!parseInSized(root.string(), {}).options.violationClip,
+                 "clip false from the file");
+    check.expect(parseInSized(root.string(), {"--violation-clip", "true"}).options.violationClip,
+                 "--violation-clip true turns on what the file left off");
+    writeDefaultConfig(root, R"({"model": "m", "output": {"violation": {"image": false}}})");
+    check.expect(!parseInSized(root.string(), {}).options.violationImage,
+                 "image false from the file");
+    writeDefaultConfig(root,
+                       R"({"model": "m", "output": {"violation": {"clip": {"post_seconds": 8}}}})");
+    check.expect(near(parseInSized(root.string(), {}).options.clipPostSeconds, fileClipPost),
                  "a nested key sets its option");
-    writeDefaultConfig(root, R"({"model": "m", "stream": {"enabled": true}})");
-    check.expect(parseIn(root.string(), {}).options.stream, "stream true from the file");
-    check.expect(!parseIn(root.string(), {"--stream", "false"}).options.stream,
+    writeDefaultConfig(root, R"({"model": "m", "output": {"stream": {"enabled": true}}})");
+    check.expect(parseInSized(root.string(), {}).options.stream, "stream true from the file");
+    check.expect(!parseInSized(root.string(), {"--stream", "false"}).options.stream,
                  "--stream false turns off what the file turned on");
-    writeDefaultConfig(root, R"({"model": "m", "camera": {}, "archive": {}})");
-    check.expect(parseIn(root.string(), {}).status == ParseStatus::Run, "empty groups");
+    writeDefaultConfig(root, R"({"model": "m", "source": {"camera": {}}, "output": {}})");
+    check.expect(parseInSized(root.string(), {}).status == ParseStatus::Run, "empty groups");
 }
 
 void checkConfigModel(Check& check, const fs::path& root) {
     const std::string base{root.string()};
-    writeDefaultConfig(root, R"({"model": "resource/rknn/ppe6-960-rk3588.rknn"})");
-    const ParseResult relative{parseIn(base, {})};
+    writeDefaultConfig(root, R"({"model": "resource/rknn/anc1-rk3588.rknn"})");
+    const ParseResult relative{parseInSized(base, {})};
     check.expect(relative.status == ParseStatus::Run &&
-                     relative.options.modelPath == base + "/resource/rknn/ppe6-960-rk3588.rknn",
+                     relative.options.modelPath == base + "/resource/rknn/anc1-rk3588.rknn",
                  "a relative model is relative to the application folder");
 
     writeDefaultConfig(root, R"({"model": "/abs/m.rknn"})");
-    check.expect(parseIn(base, {}).options.modelPath == "/abs/m.rknn", "an absolute model stays");
+    check.expect(parseInSized(base, {}).options.modelPath == "/abs/m.rknn",
+                 "an absolute model stays");
 
     writeDefaultConfig(root, R"({"model": "rel.rknn"})");
-    check.expect(parseIn("", {"--config", (root / "resource/config/app_config.json").c_str()})
+    check.expect(parseIn("", {"--config", (root / "resource/config/app_config.json").c_str(),
+                              "--camera-width", "2304", "--camera-height", "1728"})
                          .options.modelPath == "rel.rknn",
                  "without an application folder a relative model stays as written");
-    check.expect(parseIn(base, {"--model", "cli.rknn"}).options.modelPath == "cli.rknn",
+    check.expect(parseInSized(base, {"--model", "cli.rknn"}).options.modelPath == "cli.rknn",
                  "a model of the command line is not joined");
 
-    writeDefaultConfig(root, R"({"camera": {"width": 1280}})");
+    writeDefaultConfig(root, R"({"source": {"camera": {"width": 1152, "height": 864}}})");
     check.expect(parseIn(base, {}).status == ParseStatus::Invalid, "no model anywhere");
     check.expect(parseIn(base, {"--model", "m"}).status == ParseStatus::Run,
                  "the model of the command line completes the file");
 }
 
-// The demo input: input.source and input.path, what they need, and what they turn off.
+// The demo source: source.type and source.demo, what they need, and what they turn off.
 void checkInput(Check& check, const fs::path& root) {
     const ParseResult camera{parse({"--model", "m"})};
     check.expect(camera.options.inputSource == InputSource::Camera &&
-                     camera.options.inputPath.empty() && camera.options.violation,
-                 "input: the camera is the default and keeps the violations");
-    const std::vector<const char*> demo{"--model",      "m",    "--input-source", "file",
-                                        "--input-path", "demo", "--session",      "true"};
+                     camera.options.demoPath.empty() && camera.options.violation,
+                 "source: the camera is the default and keeps the violations");
+    const std::vector<const char*> demo{"--model", "m", "--source", "demo", "--demo-path", "demo"};
     const ParseResult file{parse(demo)};
-    check.expect(file.status == ParseStatus::Run && file.options.inputSource == InputSource::File &&
-                     file.options.inputPath == "demo",
-                 "input: a file source with a path and the session");
-    check.expect(!file.options.violation, "input: a file source turns the violations off");
+    check.expect(file.status == ParseStatus::Run && file.options.inputSource == InputSource::Demo &&
+                     file.options.demoPath == "demo",
+                 "source: demo with a path, nothing else to turn on");
+    check.expect(!file.options.violation, "source: demo turns the violations off");
     std::vector<const char*> turned{demo};
-    turned.insert(turned.end(), {"--rotation", "180"});
+    turned.insert(turned.end(), {"--camera-rotation", "180"});
     check.expect(parse(turned).options.rotation == Rotation::None,
-                 "input: a video file is upright, the camera rotation is not used");
-    check.expect(parse({"--model", "m", "--rotation", "180"}).options.rotation ==
+                 "source: a video file is upright, the camera rotation is not used");
+    check.expect(parse({"--model", "m", "--camera-rotation", "180"}).options.rotation ==
                      Rotation::Rotate180,
-                 "input: the camera keeps its rotation");
-    check.expect(parse({"--model", "m", "--input-path", "demo"}).options.violation,
-                 "input: a path alone does not touch the camera run");
-    check.expect(parse({"--model", "m", "--input-source", "video"}).status == ParseStatus::Invalid,
-                 "input: an unknown source is refused");
-    check.expect(parse({"--model", "m", "--input-source", "file", "--session", "true"}).status ==
+                 "source: the camera keeps its rotation");
+    check.expect(parse({"--model", "m", "--demo-path", "demo"}).options.violation,
+                 "source: a demo path alone does not touch the camera run");
+    check.expect(parse({"--model", "m", "--source", "file"}).status == ParseStatus::Invalid,
+                 "source: the old value file is refused");
+    check.expect(parse({"--model", "m", "--source", "video"}).status == ParseStatus::Invalid,
+                 "source: an unknown source is refused");
+    check.expect(parse({"--model", "m", "--source", "demo"}).status == ParseStatus::Invalid,
+                 "source: demo without a path is refused");
+    check.expect(parse({"--model", "m", "--source", "demo", "--demo-path", ""}).status ==
                      ParseStatus::Invalid,
-                 "input: a file source without a path is refused");
-    check.expect(parse({"--model", "m", "--input-source", "file", "--input-path", ""}).status ==
+                 "source: an empty path is refused");
+    check.expect(parseBare({"--model", "m", "--source", "demo", "--demo-path", "demo"}).status ==
                      ParseStatus::Invalid,
-                 "input: an empty path is refused");
-    check.expect(parse({"--model", "m", "--input-source", "file", "--input-path", "demo"}).status ==
-                     ParseStatus::Invalid,
-                 "input: a file source without the session is refused");
+                 "source: demo needs the frame size too");
 
     const std::string base{root.string()};
-    writeDefaultConfig(root, R"({"model": "m", "input": {"source": "file", "path": "resource/demo"},
-                                 "camera": {"rotation": 180}, "session": {"enabled": true}})");
+    writeDefaultConfig(root, R"({"model": "m", "source": {"type": "demo",
+        "camera": {"width": 2304, "height": 1728, "rotation": 180},
+        "demo": {"path": "resource/demo"}}})");
     const ParseResult fromFile{parseIn(base, {})};
     check.expect(fromFile.status == ParseStatus::Run &&
-                     fromFile.options.inputSource == InputSource::File &&
-                     fromFile.options.inputPath == base + "/resource/demo",
-                 "input: a relative path of the file is relative to the application folder");
+                     fromFile.options.inputSource == InputSource::Demo &&
+                     fromFile.options.demoPath == base + "/resource/demo",
+                 "source: a relative demo path of the file is relative to the application folder");
     check.expect(fromFile.options.rotation == Rotation::None,
-                 "input: camera.rotation of the file is not used for a video file");
-    check.expect(keptByResult(fromFile, fromFile.options.inputPath),
-                 "input: the path points at a string the result keeps");
-    check.expect(parseIn(base, {"--input-path", "cli"}).options.inputPath == "cli",
-                 "input: a path of the command line is not joined");
-    const ParseResult back{parseIn(base, {"--input-source", "camera"})};
+                 "source: source.camera.rotation of the file is not used for a video file");
+    check.expect(keptByResult(fromFile, fromFile.options.demoPath),
+                 "source: the path points at a string the result keeps");
+    check.expect(parseIn(base, {"--demo-path", "cli"}).options.demoPath == "cli",
+                 "source: a path of the command line is not joined");
+    const ParseResult back{parseIn(base, {"--source", "camera"})};
     check.expect(back.status == ParseStatus::Run &&
                      back.options.inputSource == InputSource::Camera && back.options.violation &&
                      back.options.rotation == Rotation::Rotate180,
-                 "input: the command line switches back to the camera, with its rotation");
-    writeDefaultConfig(root, R"({"model": "m", "input": {"source": "tape"}})");
-    check.expect(parseIn(base, {}).status == ParseStatus::Invalid,
-                 "input: an unknown source in the file is refused");
-    writeDefaultConfig(root, R"({"model": "m", "input": {"source": 1}})");
-    check.expect(parseIn(base, {}).status == ParseStatus::Invalid,
-                 "input: the source must be a string");
+                 "source: the command line switches back to the camera, with its rotation");
+    writeDefaultConfig(root, R"({"model": "m", "source": {"type": "tape"}})");
+    check.expect(parseInSized(base, {}).status == ParseStatus::Invalid,
+                 "source: an unknown type in the file is refused");
+    writeDefaultConfig(root, R"({"model": "m", "source": {"type": 1}})");
+    check.expect(parseInSized(base, {}).status == ParseStatus::Invalid,
+                 "source: the type must be a string");
 }
 
 void checkConfigFiles(Check& check, const fs::path& root) {
     const std::string base{root.string()};
     std::error_code error;
     fs::remove_all(root / "resource", error);
-    check.expect(parseIn(base, {"--model", "m"}).status == ParseStatus::Run,
+    check.expect(parseInSized(base, {"--model", "m"}).status == ParseStatus::Run,
                  "a missing default file is not an error");
     check.expect(parseIn(base, {}).status == ParseStatus::Invalid,
                  "a missing default file and no model");
 
     const std::string other{
-        writeFile(root / "other.json", R"({"model": "o", "camera": {"width": 1000}})")};
+        writeFile(root / "other.json",
+                  R"({"model": "o", "source": {"camera": {"width": 1152, "height": 864}}})")};
     const ParseResult explicitFile{parseIn(base, {"--config", other.c_str()})};
     check.expect(explicitFile.status == ParseStatus::Run &&
-                     explicitFile.options.width == otherWidth &&
+                     explicitFile.options.width == customWidth &&
                      explicitFile.options.modelPath == base + "/o",
                  "--config reads another file");
-    writeDefaultConfig(root, R"({"model": "d", "camera": {"width": 1280}})");
+    writeDefaultConfig(root,
+                       R"({"model": "d", "source": {"camera": {"width": 2304, "height": 1728}}})");
     const ParseResult instead{parseIn(base, {"--config", other.c_str()})};
-    check.expect(instead.options.width == otherWidth, "--config replaces the default file");
+    check.expect(instead.options.width == customWidth, "--config replaces the default file");
 
     check.expect(
         parseIn(base, {"--config", (root / "absent.json").c_str(), "--model", "m"}).status ==
@@ -764,42 +765,56 @@ void checkConfigFiles(Check& check, const fs::path& root) {
 void checkConfigClasses(Check& check, const fs::path& root) {
     const std::string base{root.string()};
     writeDefaultConfig(root, R"({"model": "m"})");
-    const ParseResult none{parseIn(base, {})};
+    const ParseResult none{parseInSized(base, {})};
     check.expect(none.status == ParseStatus::Run && none.options.classes.names.size() == 6 &&
                      none.options.classes.names[4] == "RegularHat" &&
-                     none.options.classes.person == 5 && none.options.classes.noHelmet == 1 &&
-                     none.options.classes.noVest == 2,
+                     none.options.classes.person == 5 &&
+                     none.options.classes.noHelmet == std::vector<int>{1, 4} &&
+                     none.options.classes.noVest == std::vector<int>{2},
                  "without classes the 6 classes of the project are used");
 
     writeDefaultConfig(root, R"({"model": "m", "classes": [
-        {"name": "Helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
-        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest"},
+        {"name": "Helmet", "role": "helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
         {"name": "RegularHat"}, {"name": "Person", "role": "person"}]})");
-    const ParseResult six{parseIn(base, {})};
+    const ParseResult six{parseInSized(base, {})};
     check.expect(six.status == ParseStatus::Run && six.options.classes.names.size() == 6 &&
                      six.options.classes.names[0] == "Helmet" &&
                      six.options.classes.names[5] == "Person" && six.options.classes.person == 5 &&
-                     six.options.classes.noHelmet == 1 && six.options.classes.noVest == 2,
+                     six.options.classes.helmet == std::vector<int>{0} &&
+                     six.options.classes.noHelmet == std::vector<int>{1} &&
+                     six.options.classes.vest == std::vector<int>{3} &&
+                     six.options.classes.noVest == std::vector<int>{2},
                  "classes: the 6 classes with their roles");
 
+    writeDefaultConfig(root, R"({"model": "m", "classes": [
+        {"name": "Helmet"}, {"name": "NoHelmet", "role": "no_helmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
+        {"name": "Person", "role": "person"}]})");
+    check.expect(parseInSized(base, {}).status == ParseStatus::Invalid,
+                 "classes: a list without the helmet role is refused");
+
     writeDefaultConfig(root, R"({"classes": [
-        {"name": "Helmet"}, {"role": "no_helmet", "name": "NoHelmet"},
-        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest"},
-        {"name": "Person", "role": "person"}], "model": "m", "run": {"frames": 9}})");
-    const ParseResult five{parseIn(base, {})};
+        {"name": "Helmet", "role": "helmet"}, {"role": "no_helmet", "name": "NoHelmet"},
+        {"name": "NoVest", "role": "no_vest"}, {"name": "Vest", "role": "vest"},
+        {"name": "Person", "role": "person"}], "model": "m", "run": {"max_frames": 9}})");
+    const ParseResult five{parseInSized(base, {})};
     check.expect(five.status == ParseStatus::Run && five.options.classes.names.size() == 5 &&
-                     five.options.classes.person == 4 && five.options.classes.noHelmet == 1 &&
-                     five.options.frames == 9,
+                     five.options.classes.person == 4 &&
+                     five.options.classes.noHelmet == std::vector<int>{1} &&
+                     five.options.maxFrames == 9,
                  "classes: a 5-class list, the order of keys is free");
 
     writeDefaultConfig(root, R"({"model": "m", "classes": [
         {"name": "Person", "role": "person"}, {"name": "NoVest", "role": "no_vest"},
-        {"name": "NoHelmet", "role": "no_helmet"}]})");
-    const ParseResult moved{parseIn(base, {})};
+        {"name": "NoHelmet", "role": "no_helmet"}, {"name": "Vest", "role": "vest"},
+        {"name": "Helmet", "role": "helmet"}]})");
+    const ParseResult moved{parseInSized(base, {})};
     check.expect(moved.status == ParseStatus::Run && moved.options.classes.person == 0 &&
-                     moved.options.classes.noVest == 1 && moved.options.classes.noHelmet == 2,
+                     moved.options.classes.noVest == std::vector<int>{1} &&
+                     moved.options.classes.noHelmet == std::vector<int>{2},
                  "classes: the roles follow the position");
-    check.expect(parseIn(base, {"--model", "x"}).options.classes.person == 0,
+    check.expect(parseInSized(base, {"--model", "x"}).options.classes.person == 0,
                  "classes: the command line does not reset them");
 }
 
@@ -811,73 +826,77 @@ void checkConfigRefusals(Check& check, const fs::path& root) {
     };
     const std::vector<Bad> bad{
         {R"({"model": "m", "bogus": 1})", "an unknown key"},
-        {R"({"model": "m", "camera": {"bogus": 1}})", "an unknown key in a group"},
+        {R"({"model": "m", "source": {"camera": {"bogus": 1}}})", "an unknown key in a group"},
         {R"({"model": "m", "bogus": {"width": 1280}})", "an unknown group"},
         {R"({"model": "m", "bogus": {}})", "an unknown empty group"},
         {R"({"model": "m", "mod": {}})", "a group named like the start of a key"},
-        {R"({"model": "m", "cam": {}})", "a group named like the start of a group"},
+        {R"({"model": "m", "sour": {}})", "a group named like the start of a group"},
         {R"({"model": "m", "model": {}})", "the model as an empty group"},
         {R"({"model": "m", "width": 1280})", "a key outside its group"},
-        {R"({"model": "m", "encode": {"width": 1280}})", "a key in the wrong group"},
-        {R"({"model": "m", "camera": {"model": "x"}})", "the model inside a group"},
+        {R"({"model": "m", "source": {"width": 1280}})", "a camera key outside source.camera"},
+        {R"({"model": "m", "output": {"width": 1280}})", "a key in the wrong group"},
+        {R"({"model": "m", "source": {"camera": {"model": "x"}}})", "the model inside a group"},
         {R"({"model": {"path": "x"}})", "the model as a group"},
-        {R"({"model": "m", "camera": 5})", "a group that is a number"},
-        {R"({"model": "m", "camera": "x"})", "a group that is a string"},
-        {R"({"model": "m", "camera": {"video": {"width": 1}}})", "a group inside a group"},
+        {R"({"model": "m", "source": 5})", "a group that is a number"},
+        {R"({"model": "m", "source": {"camera": "x"}})", "a group that is a string"},
+        {R"({"model": "m", "source": {"camera": {"video": {"width": 1}}}})",
+         "a group inside a group"},
         {R"({"model": "m", "config": "x.json"})", "config is not a key"},
         {R"({"model": "m", "help": true})", "help is not a key"},
-        {R"({"model": "m", "camera": {"--width": 1280}})", "a key with its dashes"},
-        {R"({"model": "m", "encode": {"video-kbps": 8000}})", "a key with - instead of _"},
-        {R"({"model": "m", "violation": {"dir": "/x"}})", "the old dir key"},
-        {R"({"model": "m", "violation": {"clip_pre_seconds": 5}})", "the old clip_pre_seconds"},
-        {R"({"model": "m", "violation": {"clip_post_seconds": 5}})", "the old clip_post_seconds"},
-        {R"({"model": "m", "violation": {"clip": {"seconds": 5}}})", "an unknown clip key"},
-        {R"({"model": "m", "violation": {"image": {"quality": 90}}})", "an unknown image key"},
-        {R"({"model": "m", "violation": {"video": {"enabled": true}}})", "an unknown subgroup"},
-        {R"({"model": "m", "violation": {"clip": {"enabled": "true"}}})", "text for clip enabled"},
-        {R"({"model": "m", "violation": {"image": {"enabled": 1}}})", "a number for image enabled"},
-        {R"({"model": "m", "violation": {"enabled": "false"}})", "text for violation enabled"},
-        {R"({"model": "m", "violation": {"clip": 5}})", "a number for the clip group"},
-        {R"({"model": "m", "violation": {"clip": {"pre_seconds": 0, "post_seconds": 0}}})",
+        {R"({"model": "m", "source": {"camera": {"--width": 1280}}})", "a key with its dashes"},
+        {R"({"model": "m", "output": {"video-kbps": 8000}})", "a key with - instead of _"},
+        {R"({"model": "m", "camera": {"width": 2304}})", "the old camera group"},
+        {R"({"model": "m", "input": {"source": "file"}})", "the old input group"},
+        {R"({"model": "m", "encode": {"video_kbps": 8000}})", "the old encode group"},
+        {R"({"model": "m", "violation": {"enabled": true}})", "the old top violation group"},
+        {R"({"model": "m", "archive": {"enabled": true}})", "the old top archive group"},
+        {R"({"model": "m", "stream": {"enabled": true}})", "the old top stream group"},
+        {R"({"model": "m", "session": {"enabled": true}})", "the old session group"},
+        {R"({"model": "m", "run": {"frames": 9}})", "the old run.frames"},
+        {R"({"model": "m", "run": {"stats_seconds": 1}})", "the old run.stats_seconds"},
+        {R"({"model": "m", "output": {"violation": {"image": {"enabled": true}}}})",
+         "the old image group"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"downscale": {"height": 720}}}}})",
+         "the old downscale group"},
+        {R"({"model": "m", "output": {"archive": {"downscale": {"enabled": true}}}})",
+         "the old archive downscale"},
+        {R"({"model": "m", "output": {"violation": {"dir": "/x"}}})", "the old dir key"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"seconds": 5}}}})",
+         "an unknown clip key"},
+        {R"({"model": "m", "output": {"violation": {"video": {"enabled": true}}}})",
+         "an unknown subgroup"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"enabled": "true"}}}})",
+         "text for clip enabled"},
+        {R"({"model": "m", "output": {"violation": {"image": 1}}})", "a number for image"},
+        {R"({"model": "m", "output": {"violation": {"enabled": "false"}}})",
+         "text for violation enabled"},
+        {R"({"model": "m", "output": {"violation": {"clip": 5}}})", "a number for the clip group"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"pre_seconds": 0,
+           "post_seconds": 0}}}})",
          "a clip that is on with no time"},
-        {R"({"model": "m", "violation": {"clip": {"pre_seconds": 61}}})", "clip pre above limit"},
-        {R"({"model": "m", "violation": {"clip": {"a": {"b": {"c": 1}}}}})", "a fourth level"},
-        {R"({"model": "m", "violation": {"clip": {"downscale": {"height": 100}}}})", "height 100"},
-        {R"({"model": "m", "violation": {"clip": {"downscale": {"height": 721}}}})", "odd height"},
-        {R"({"model": "m", "violation": {"clip": {"downscale": {"enabled": 1}}}})", "enabled 1"},
-        {R"({"model": "m", "violation": {"clip": {"downscale": {"size": 720}}}})", "unknown key"},
-        {R"({"model": "m", "violation": {"clip": {"downscale": 720}}})", "downscale as a number"},
-        {R"({"model": "m", "violation": {"image": {"downscale": {"height": "720"}}}})", "text"},
-        {R"({"model": "m", "violation": {"downscale": {"enabled": true}}})", "downscale outside"},
-        {R"({"model": "m", "archive": {"downscale": {"enabled": "true"}}})", "text for enabled"},
-        {R"({"model": "m", "archive": {"downscale": {"height": 0}}})", "archive height 0"},
-        {R"({"model": "m", "session": {"downscale": {"height": 16386}}})", "session too high"},
-        {R"({"model": "m", "session": {"downscale": {"bogus": 1}}})", "session unknown key"},
-        {R"({"model": "m", "encode": {"file_format": "mkv"}})", "a format that does not exist"},
-        {R"({"model": "m", "encode": {"file_format": 1}})", "a number for the format"},
-        {R"({"model": "m", "encode": {"file_format": ""}})", "an empty format"},
-        {R"({"model": "m", "encode": {"file_format": "MP4"}})", "a format in capitals"},
-        {R"({"model": "m", "file_format": "mp4"})", "the format outside encode"},
-        {R"({"model": "m", "session": {"format": "mp4"}})", "the old session.format"},
-        {R"({"model": "m", "archive": {"format": "mp4"}})", "the old archive.format"},
-        {R"({"model": "m", "violation": {"clip": {"format": "mp4"}}})", "the old clip.format"},
-        {R"({"model": "m", "stream": {"downscale": {"enabled": true}}})", "stream has none"},
-        {R"({"model": "m", "downscale": {"enabled": true}})", "a top downscale group"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"pre_seconds": 61}}}})",
+         "clip pre above limit"},
+        {R"({"model": "m", "output": {"violation": {"clip": {"a": {"b": 1}}}}})", "a fourth level"},
+        {R"({"model": "m", "output": {"file_format": "mkv"}})", "a format that does not exist"},
+        {R"({"model": "m", "output": {"file_format": 1}})", "a number for the format"},
+        {R"({"model": "m", "output": {"file_format": ""}})", "an empty format"},
+        {R"({"model": "m", "output": {"file_format": "MP4"}})", "a format in capitals"},
+        {R"({"model": "m", "file_format": "mp4"})", "the format outside output"},
         {R"({"model": "m", "clip": {"enabled": true}})", "the clip group outside violation"},
-        {R"({"model": "m", "archive": {"dir": "/x"}})", "the old archive dir key"},
-        {R"({"model": "m", "record": {"enabled": true}})", "the old record group"},
-        {R"({"model": "m", "camera": {"width": 1281}})", "an odd width"},
-        {R"({"model": "m", "camera": {"width": true}})", "a boolean for a number"},
-        {R"({"model": "m", "camera": {"width": "1280"}})", "text for a number"},
-        {R"({"model": "m", "camera": {"width": 1280.0}})", "a real for a whole number"},
-        {R"({"model": "m", "camera": {"rotation": 45}})", "a rotation that is not allowed"},
-        {R"({"model": "m", "camera": {"rotation": "180"}})", "text for the rotation"},
-        {R"({"model": "m", "camera": {"node": 11}})", "a number for the node"},
-        {R"({"model": "m", "archive": {"enabled": 1}})", "a number for enabled"},
-        {R"({"model": "m", "stream": {"enabled": "true"}})", "text for stream enabled"},
-        {R"({"model": "m", "stream": {"url": ""}})", "an empty stream address"},
-        {R"({"model": "m", "stream": {"port": 1}})", "an unknown stream key"},
-        {R"({"model": "m", "archive": {"enabled": "true"}})", "text for enabled"},
+        {R"({"model": "m", "source": {"camera": {"width": 1281}}})", "a width not a multiple"},
+        {R"({"model": "m", "source": {"camera": {"width": true}}})", "a boolean for a number"},
+        {R"({"model": "m", "source": {"camera": {"width": "1280"}}})", "text for a number"},
+        {R"({"model": "m", "source": {"camera": {"width": 1280.0}}})", "a real for a whole number"},
+        {R"({"model": "m", "source": {"camera": {"rotation": 45}}})", "a rotation not allowed"},
+        {R"({"model": "m", "source": {"camera": {"rotation": "180"}}})", "text for the rotation"},
+        {R"({"model": "m", "source": {"camera": {"node": 11}}})", "a number for the node"},
+        {R"({"model": "m", "source": {"demo": {"path": ""}}})", "an empty demo path"},
+        {R"({"model": "m", "source": {"demo": {"output_dir": ""}}})", "an empty demo folder"},
+        {R"({"model": "m", "source": {"demo": {"min_free_gb": -1}}})", "demo floor below 0"},
+        {R"({"model": "m", "output": {"archive": {"enabled": 1}}})", "a number for enabled"},
+        {R"({"model": "m", "output": {"stream": {"enabled": "true"}}})", "text for stream"},
+        {R"({"model": "m", "output": {"stream": {"url": ""}}})", "an empty stream address"},
+        {R"({"model": "m", "output": {"stream": {"port": 1}}})", "an unknown stream key"},
         {R"({"model": true})", "a boolean for the model"},
         {R"({"model": 5})", "a number for the model"},
         {R"({"model": ""})", "an empty model"},
@@ -885,7 +904,7 @@ void checkConfigRefusals(Check& check, const fs::path& root) {
         {R"({"model": "m", "classes": ["Helmet"]})", "a class list of strings"},
         {R"({"model": "m", "classes": {"name": "Helmet"}})", "classes as a group"},
         {R"({"model": "m", "classes": "Helmet"})", "classes as a string"},
-        {R"({"model": "m", "camera": {"classes": [{"name": "A"}]}})", "classes inside a group"},
+        {R"({"model": "m", "source": {"classes": [{"name": "A"}]}})", "classes inside a group"},
         {R"({"model": "m", "labels": [{"name": "A"}]})", "an unknown list"},
         {R"({"model": "m", "classes": [{"name": "A", "role": "person"}], "classes": []})",
          "classes given twice"},
@@ -905,27 +924,29 @@ void checkConfigRefusals(Check& check, const fs::path& root) {
            {"name": "B", "role": "no_helmet"}, {"name": "C", "role": "no_vest"}]})",
          "a name too long for the label"},
         {R"({"model": "m", "rule": {"min_confidence": 1.5}})", "a confidence above 1"},
-        {R"({"model": "m", "violation": {"keep_days": 0}})", "keep_days 0"},
-        {R"({"model": "m", "violation": {"min_free_gb": -1}})", "violation min_free_gb below 0"},
-        {R"({"model": "m", "session": {"min_free_gb": -1}})", "session min_free_gb below 0"},
-        {R"({"model": "m", "session": {"output_dir": ""}})", "an empty session folder"},
-        {R"({"model": "m", "archive": {"min_free_gb": 100001}})", "archive min_free_gb above"},
-        {R"({"model": "m", "violation": {"output_dir": ""}})", "an empty violation folder"},
-        {R"({"model": "m", "archive": {"output_dir": ""}})", "an empty archive folder"},
+        {R"({"model": "m", "output": {"violation": {"keep_days": 0}}})", "keep_days 0"},
+        {R"({"model": "m", "output": {"violation": {"min_free_gb": -1}}})",
+         "violation min_free_gb below 0"},
+        {R"({"model": "m", "output": {"archive": {"min_free_gb": 100001}}})",
+         "archive min_free_gb above"},
+        {R"({"model": "m", "output": {"violation": {"output_dir": ""}}})",
+         "an empty violation folder"},
+        {R"({"model": "m", "output": {"archive": {"output_dir": ""}}})", "an empty archive folder"},
         {R"({"model": "m", )", "a cut text"},
         {"", "an empty file"},
         {"[]", "an array"},
         {R"({"model": "m"} {})", "two objects"},
     };
+    // The size comes from the command line, so that only the file can make the parse fail.
     for (const Bad& item : bad) {
         writeDefaultConfig(root, item.text);
-        check.expect(parseIn(base, {}).status == ParseStatus::Invalid, item.what);
+        check.expect(parseInSized(base, {}).status == ParseStatus::Invalid, item.what);
     }
     writeDefaultConfig(root, R"({"model": "m", "bogus": 1})");
     check.expect(parseIn(base, {"--help"}).status == ParseStatus::Help,
                  "--help works with a broken config file");
     writeDefaultConfig(root, std::string(oversizedConfigBytes, ' '));
-    check.expect(parseIn(base, {"--model", "m"}).status == ParseStatus::Invalid,
+    check.expect(parseInSized(base, {"--model", "m"}).status == ParseStatus::Invalid,
                  "a config file over the size limit");
 }
 
@@ -951,6 +972,7 @@ int main() {
     const Logger log{"TEST_OPTIONS", LogLevel::Debug};
     Check check{log};
     checkDefaults(check);
+    checkFrameSize(check);
     checkEveryFlag(check);
     checkCases(check);
     checkConfig(check);

@@ -106,10 +106,13 @@ int main(int argc, char** argv) {
     std::optional<NpuInfer> model{NpuInfer::create(NpuConfig{modelPath}, log)};
     bool passed{false};
     if (model) {
-        const auto side{static_cast<std::size_t>(model->inputSide())};
-        log.info("input side ", side);
-        const bool sized{expect(side > 0 && model->inputBytes() == side * side * rgbChannels,
-                                "input bytes are side x side x 3", log)};
+        const ImageSize size{model->inputSize()};
+        const auto width{static_cast<std::size_t>(size.width)};
+        const auto height{static_cast<std::size_t>(size.height)};
+        log.info("input ", width, "x", height);
+        const bool sized{
+            expect(width > 0 && height > 0 && model->inputBytes() == width * height * rgbChannels,
+                   "input bytes are width x height x 3", log)};
         const bool rejected{checkRejects(modelPath, *model, log)};
         const bool ran{checkRuns(*model, log)};
         passed = sized && rejected && ran;

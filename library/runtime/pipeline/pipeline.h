@@ -13,11 +13,11 @@
 struct PipelineState;
 
 /**
- * @brief Camera, RGA letterbox, NPU, postprocess, tracker, violation rule, and the output branch
+ * @brief Camera, RGA preprocess, NPU, postprocess, tracker, violation rule, and the output branch
  *        (upright copy, boxes and labels, H.265 video, clips, JPEG evidence), on four threads.
  *        Move-only.
  *
- * - Camera thread (the caller of run(), CPU 6): takes a camera frame, the RGA letterboxes it into
+ * - Camera thread (the caller of run(), CPU 6): takes a camera frame, the RGA scales it into
  *   a model input, hands it over.
  * - NPU thread (CPU 5): runs the model, decodes, tracks the Person boxes, applies the violation
  *   rule.
@@ -30,13 +30,13 @@ struct PipelineState;
  * A thread never waits for the one after it: when the next stage is busy the frame is dropped
  * for that stage (and counted), and the camera buffer goes back. The design is measured in
  * `probes/pipeline/probe_threads.cpp`. A line of statistics per thread is logged every
- * AppOptions::statsSeconds.
+ * AppOptions::logEverySeconds.
  */
 class Pipeline {
 public:
     /**
      * @brief Opens the camera and the model, allocates every buffer, creates the threads' objects.
-     * @param options The command line, from parseOptions(). With a file source, `inputPath` must
+     * @param options The command line, from parseOptions(). With the demo source, `demoPath` must
      *        be one video file.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The pipeline, or empty when a device, the model, the output folder or a buffer

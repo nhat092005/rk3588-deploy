@@ -5,7 +5,7 @@
 #include <optional>
 
 /**
- * @brief A rotation, clockwise, applied to the camera image before the letterbox.
+ * @brief A rotation, clockwise, applied to the camera image before the model input is made.
  *
  * Set it where the camera is mounted: a camera fitted upside down needs Rotate180.
  */
