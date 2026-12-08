@@ -155,6 +155,16 @@ bool setGapSeconds(AppOptions& options, const char* text) {
     return true;
 }
 
+bool setCooldownSeconds(AppOptions& options, const char* text) {
+    double value{0.0};
+    constexpr double day{86'400.0};
+    if (!parseReal(text, 0.0, day, value)) {
+        return false;
+    }
+    options.cooldownSeconds = value;
+    return true;
+}
+
 bool setMinConfidence(AppOptions& options, const char* text) {
     double value{0.0};
     if (!parseReal(text, 0.0, 1.0, value)) {
@@ -342,7 +352,7 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 35> flags{{
+constexpr std::array<Flag, 36> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
     {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
@@ -370,6 +380,9 @@ constexpr std::array<Flag, 35> flags{{
      "rule.hold_seconds"},
     {"--gap-seconds", setGapSeconds, "seconds of break that do not end a violation",
      JsonKind::Number, "rule.gap_seconds"},
+    {"--cooldown-seconds", setCooldownSeconds,
+     "seconds after a report in which the same person is not reported again (0: off)",
+     JsonKind::Number, "rule.cooldown_seconds"},
     {"--min-confidence", setMinConfidence, "lowest confidence of a head or body box, 0 to 1",
      JsonKind::Number, "rule.min_confidence"},
     {"--video-kbps", setVideoKbps, "video bitrate in kilobits per second", JsonKind::Number,

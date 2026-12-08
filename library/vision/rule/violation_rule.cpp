@@ -27,7 +27,7 @@ bool classesValid(const ViolationConfig& config) {
 
 bool configValid(const ViolationConfig& config) {
     return classesValid(config) && config.holdSeconds > 0.0 && config.gapSeconds >= 0.0 &&
-           config.capacity > 0;
+           config.cooldownSeconds >= 0.0 && config.capacity > 0;
 }
 } // namespace
 
@@ -45,6 +45,7 @@ ViolationRule::ViolationRule(const ViolationConfig& config, const Logger& logger
     : settings{config}, log{logger} {
     episodes.reserve(config.capacity);
     events.reserve(config.capacity);
+    lastReports.reserve(config.capacity);
 }
 
 std::optional<ViolationRule> ViolationRule::create(const ViolationConfig& config,
@@ -53,7 +54,8 @@ std::optional<ViolationRule> ViolationRule::create(const ViolationConfig& config
         log.error("bad violation config: person class ", config.personClass, ", ",
                   config.noHelmetClasses.size(), " no_helmet and ", config.noVestClasses.size(),
                   " no_vest classes (each at least one, none negative or shared), hold ",
-                  config.holdSeconds, " gap ", config.gapSeconds, " capacity ", config.capacity);
+                  config.holdSeconds, " gap ", config.gapSeconds, " cooldown ",
+                  config.cooldownSeconds, " capacity ", config.capacity);
         return std::nullopt;
     }
     return ViolationRule{config, log};
@@ -93,13 +95,41 @@ void ViolationRule::advance(double seconds, const TrackedObject& person,
     }
     found->lastSeconds = seconds;
     const bool due{!found->reported && seconds - found->startSeconds >= settings.holdSeconds};
+    if (due && !found->resendAsked && coolingDown(person.id, seconds)) {
+        // Followed as reported, so it does not come due again later in the same violation.
+        found->reported = true;
+        return;
+    }
     if (due || found->resendAsked) {
         events.push_back(ViolationEvent{person.id, boxes.noHelmet, boxes.noVest,
                                         found->startSeconds, seconds, person.left, person.top,
                                         person.right, person.bottom, found->resendAsked});
         found->reported = true;
         found->resendAsked = false;
+        remember(person.id, seconds);
     }
+}
+
+bool ViolationRule::coolingDown(int trackId, double seconds) const noexcept {
+    return std::any_of(
+        lastReports.begin(), lastReports.end(), [this, trackId, seconds](const LastReport& last) {
+            return last.trackId == trackId && seconds - last.seconds < settings.cooldownSeconds;
+        });
+}
+
+void ViolationRule::remember(int trackId, double seconds) noexcept {
+    const auto found{
+        std::find_if(lastReports.begin(), lastReports.end(),
+                     [trackId](const LastReport& last) { return last.trackId == trackId; })};
+    if (found != lastReports.end()) {
+        found->seconds = seconds;
+        return;
+    }
+    if (lastReports.size() >= settings.capacity) {
+        countOverflow(1);
+        return;
+    }
+    lastReports.push_back(LastReport{trackId, seconds});
 }
 
 void ViolationRule::dropEnded(double seconds) noexcept {
@@ -113,6 +143,11 @@ void ViolationRule::dropEnded(double seconds) noexcept {
                                       return ended;
                                   }),
                    episodes.end());
+    lastReports.erase(std::remove_if(lastReports.begin(), lastReports.end(),
+                                     [this, seconds](const LastReport& last) {
+                                         return seconds - last.seconds >= settings.cooldownSeconds;
+                                     }),
+                      lastReports.end());
 }
 
 const std::vector<ViolationEvent>&
@@ -140,6 +175,7 @@ void ViolationRule::reset() noexcept {
                       [](const Episode& episode) { return episode.resendAsked; }));
     episodes.clear();
     events.clear();
+    lastReports.clear();
 }
 
 bool ViolationRule::showsViolation(const PersonParts& parts) const noexcept {

@@ -252,6 +252,7 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     ruleConfig.noVestClasses = classes.noVest;
     ruleConfig.holdSeconds = options.holdSeconds;
     ruleConfig.gapSeconds = options.gapSeconds;
+    ruleConfig.cooldownSeconds = options.cooldownSeconds;
     PartStateConfig partConfig;
     partConfig.headClasses = classes.helmet;
     partConfig.headClasses.insert(partConfig.headClasses.end(), classes.noHelmet.begin(),
