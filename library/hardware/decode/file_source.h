@@ -21,10 +21,12 @@ constexpr std::size_t fileSourceMaxBytes{1'073'741'824};
  * @brief The frames of an H.264 or H.265 video file, as a FrameSource: libavformat reads the
  *        packets, a bitstream filter turns them into Annex-B, and the MPP decoder writes NV12 into
  *        DMA-BUFs of the "system" heap that this object allocates (the buffer group of the decoder
- *        is external). A thread of its own feeds the decoder and releases the frames at the pace of
- *        the video (the presentation times, or the frame rate when the file has none), so that the
- *        pipeline sees what the camera shows: a frame at a time, stamped with the monotonic clock
- *        when it is released. The frames are never dropped here.
+ *        is external). One thread reads the file up to 3 s (at most 32 MB) ahead, so that a read
+ *        that waits for the disk does not hold the frames up; another feeds the decoder and
+ *        releases the frames at the pace of the video (the presentation times, or the frame rate
+ *        when the file has none), so that the pipeline sees what the camera shows: a frame at a
+ *        time, stamped with the monotonic clock when it is released. The frames are never dropped
+ *        here.
  *
  * waitFrame() returns End after the last frame was dequeued. A frame stays valid until queue(): the
  * decoder buffer is held until then. The format is known as soon as open() returns, which reads
@@ -36,7 +38,7 @@ class FileSource final : public FrameSource {
 public:
     /**
      * @brief Opens the file, reads ahead until the decoder knows the picture size, allocates the
-     *        buffers and starts the thread that decodes.
+     *        buffers and starts the threads that read and decode.
      * @param path The video file, `.mp4` or another that libavformat reads.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The source, or empty when the file cannot be read, has no H.264 or H.265 video, is
