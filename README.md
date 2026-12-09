@@ -89,7 +89,7 @@ ffplay -fflags nobuffer -flags low_delay -rtsp_transport tcp rtsp://<board>:8554
 
 Runs the real pipeline on `.mp4` files instead of the camera.
 
-1. Put the videos (H.264 or H.265) in `deploy/resource/demo/` on the PC. Git ignores them, and `make sync-board` copies them to the board.
+1. Put the source videos in `deploy/resource/original/` on the PC and convert them to the camera format (frame size of the config, BT.601 full range, at most 30 fps): `python3 tools/generate/make_demo_video.py resource/original/* --output-dir resource/demo`. Git ignores both folders; `make sync-board` copies `resource/demo/` to the board, not `resource/original/`.
 2. In `resource/config/app_config.json` set:
 
 ```json
@@ -97,7 +97,7 @@ Runs the real pipeline on `.mp4` files instead of the camera.
 "output": {"file_format": "mp4"}
 ```
 
-3. Run `./rk3588_deploy`. Each video gives `/data/demo/<video name>.mp4`.
+3. Run `./rk3588_deploy`. Each video gives `/data/demo/<video name>.mp4`, and its violations go to `/data/demo/violations/` (never `/data/violations`; `--violation false` stores none).
 
 | Rule | |
 |---|---|

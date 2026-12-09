@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "app_options.h"
@@ -39,6 +40,17 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
     if (!videos) {
         return EXIT_FAILURE;
     }
+    const std::string violationDir{demoViolationDir(options.demoOutputDir)};
+    if (options.violation) {
+        std::error_code error;
+        std::filesystem::create_directories(violationDir, error);
+        if (error) {
+            log.error("demo violation folder ", violationDir, ": ", error.message());
+            return EXIT_FAILURE;
+        }
+        log.info("demo violations go to ", violationDir, " (output.violation.output_dir ",
+                 options.outputDir, " is for the camera only)");
+    }
     std::set<std::string> names;
     std::size_t done{0};
     std::size_t failed{0};
@@ -54,6 +66,7 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
         }
         AppOptions each{options};
         each.demoPath = video;
+        each.outputDir = violationDir;
         std::optional<Pipeline> pipeline{Pipeline::create(each, log)};
         if (!pipeline || !pipeline->run(stop)) {
             log.error("video ", video, " failed");

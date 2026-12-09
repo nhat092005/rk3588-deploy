@@ -64,8 +64,9 @@ struct AppOptions {
     std::string_view configPath;
     /** Where the frames come from. With Demo, `demoPath` is a video file or a folder of them (the
      *  Pipeline takes one video file: the app runs the videos of a folder one after the other), the
-     *  video of each goes to `demoOutputDir` named after it, a video file is upright, so `rotation`
-     *  is set to None, and the violations are turned off. */
+     *  video of each goes to `demoOutputDir` named after it, its violations to
+     *  `<demoOutputDir>/violations` (never `outputDir`, the folder of the camera), and a video
+     *  file is upright, so `rotation` is set to None. */
     InputSource inputSource{InputSource::Camera};
     std::string_view demoPath;
     /** Folder of the demo videos, never cleaned; a file stops growing when the volume has less
@@ -88,7 +89,7 @@ struct AppOptions {
      *  only event.json. They do nothing while `violation` is off. */
     bool violationImage{true};
     bool violationClip{true};
-    /** Folder of the violation files. */
+    /** Folder of the violation files of the camera. */
     std::string_view outputDir{defaultViolationRoot};
     /** Video bitrate in kilobits per second and JPEG quality factor. */
     int videoKbps{defaultVideoKbps};
@@ -202,5 +203,13 @@ struct ParseResult {
  */
 ParseResult parseOptions(const std::vector<const char*>& args, std::string_view baseDir,
                          const Logger& log);
+
+/**
+ * @brief The violation folder of a demo, `<demoOutputDir>/violations`: never the folder of the
+ *        camera, so that the retention of a demo cannot remove camera evidence.
+ * @param demoOutputDir The demo output folder (AppOptions::demoOutputDir).
+ * @return The folder path.
+ */
+std::string demoViolationDir(std::string_view demoOutputDir);
 
 #endif // APP_OPTIONS_H

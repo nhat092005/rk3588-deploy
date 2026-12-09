@@ -16,3 +16,6 @@ resource/demo/
 # Measurements
 measurements/*
 !measurements/README.md
+
+# Source videos of the demo (make_demo_video.py input)
+resource/original/
