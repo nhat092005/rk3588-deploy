@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "app_options.h"
@@ -34,10 +35,23 @@ bool stopRequested(const StopSignal& stop) {
 
 // The demo: every video of source.demo.path, in order. A video that fails is logged and the next
 // one runs. 0 when all of them were done or a signal stopped the run, 1 when one failed.
+// The violations go to <demo output folder>/violations: the retention of the camera folder must
+// never remove real evidence for a demo.
 int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& log) {
     const std::optional<std::vector<std::string>> videos{listInputVideos(options.demoPath, log)};
     if (!videos) {
         return EXIT_FAILURE;
+    }
+    const std::string violationDir{
+        (std::filesystem::path{options.demoOutputDir} / "violations").string()};
+    if (options.violation) {
+        std::error_code error;
+        std::filesystem::create_directories(violationDir, error);
+        if (error) {
+            log.error("demo violation folder ", violationDir, ": ", error.message());
+            return EXIT_FAILURE;
+        }
+        log.info("demo violations go to ", violationDir);
     }
     std::set<std::string> names;
     std::size_t done{0};
@@ -54,6 +68,7 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
         }
         AppOptions each{options};
         each.demoPath = video;
+        each.outputDir = violationDir;
         std::optional<Pipeline> pipeline{Pipeline::create(each, log)};
         if (!pipeline || !pipeline->run(stop)) {
             log.error("video ", video, " failed");

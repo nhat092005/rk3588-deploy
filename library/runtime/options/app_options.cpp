@@ -693,8 +693,7 @@ bool checkFrameSize(const AppOptions& options, const Logger& log) {
     return true;
 }
 
-// The demo input: needs a path, and turns the violations off. false, with the reason logged, when
-// it cannot run.
+// The demo input: needs a path. false, with the reason logged, when it cannot run.
 bool checkInput(AppOptions& options, const Logger& log) {
     if (options.inputSource == InputSource::Camera) {
         return true;
@@ -706,9 +705,7 @@ bool checkInput(AppOptions& options, const Logger& log) {
     }
     // A video file is upright: source.camera.rotation is how the camera is mounted, and a 180 of
     // the config would turn the demo upside down before the model.
-    log.info("source.type is demo: source.camera.node and source.camera.rotation are not used",
-             options.violation ? ", violation is turned off" : "");
-    options.violation = false;
+    log.info("source.type is demo: source.camera.node and source.camera.rotation are not used");
     options.rotation = Rotation::None;
     return true;
 }
@@ -753,7 +750,6 @@ ParseResult parseOptions(const std::vector<const char*>& args, std::string_view 
     if (!checkFrameSize(result.options, log)) {
         return result;
     }
-    // First: the demo turns the violations off, and the checks below only apply to what is on.
     if (!checkInput(result.options, log)) {
         return result;
     }

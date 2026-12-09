@@ -379,8 +379,8 @@ std::vector<Case> cases() {
          "no violations stored: the clip times do not matter"},
         {{"--model", "m", "--source", "demo", "--demo-path", "demo", "--violation-clip-pre-seconds",
           "0", "--violation-clip-post-seconds", "0"},
-         run,
-         "demo: the violations are off, so the clip times do not matter"},
+         invalid,
+         "demo: the violations are stored, so a clip with no time is refused"},
         {{"--model", "m", "--violation-clip-post-seconds", "-0.5"}, invalid, "negative post time"},
         {{"--model", "m", "--violation-clip-post-seconds", "60.5"}, invalid, "post above limit"},
         {{"--model", "m", "--violation-clip-post-seconds", "x"}, invalid, "post time not a number"},
@@ -683,7 +683,7 @@ void checkConfigModel(Check& check, const fs::path& root) {
                  "the model of the command line completes the file");
 }
 
-// The demo source: source.type and source.demo, what they need, and what they turn off.
+// The demo source: source.type and source.demo, what they need, and what they change.
 void checkInput(Check& check, const fs::path& root) {
     const ParseResult camera{parse({"--model", "m"})};
     check.expect(camera.options.inputSource == InputSource::Camera &&
@@ -694,7 +694,10 @@ void checkInput(Check& check, const fs::path& root) {
     check.expect(file.status == ParseStatus::Run && file.options.inputSource == InputSource::Demo &&
                      file.options.demoPath == "demo",
                  "source: demo with a path, nothing else to turn on");
-    check.expect(!file.options.violation, "source: demo turns the violations off");
+    check.expect(file.options.violation, "source: demo keeps the violations");
+    std::vector<const char*> off{demo};
+    off.insert(off.end(), {"--violation", "false"});
+    check.expect(!parse(off).options.violation, "source: demo with --violation false stores none");
     std::vector<const char*> turned{demo};
     turned.insert(turned.end(), {"--camera-rotation", "180"});
     check.expect(parse(turned).options.rotation == Rotation::None,

@@ -58,7 +58,7 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `output.jpeg_quality` | `--jpeg-quality` | 90 | number, 1 to 99 |
 | `output.file_format` | `--file-format` | `h265` | `h265` or `mp4` |
 | `output.violation.enabled` | `--violation` | `true` | `true` or `false` |
-| `output.violation.output_dir` | `--violation-output-dir` | `/data/violations` | string, must exist when enabled |
+| `output.violation.output_dir` | `--violation-output-dir` | `/data/violations` | string, must exist when enabled; the camera only (a demo uses `<source.demo.output_dir>/violations`) |
 | `output.violation.max_storage_gb` | `--max-storage-gb` | 4.0 | number, above 0 to 100000 |
 | `output.violation.keep_days` | `--keep-days` | 30 | number, 1 to 3650 |
 | `output.violation.min_free_gb` | `--violation-min-free-gb` | 2.0 | number, 0 to 100000 (0: off) |
@@ -146,4 +146,4 @@ The live view (`output.stream.*`) is in `deploy/README.md`.
 
 ## Demo from videos
 
-`source.type` `demo` runs `.mp4` videos instead of the camera; each one gives a video with the boxes in `source.demo.output_dir`, named after it. Nothing else has to be turned on. A video must have the frame size (convert it first). How: `../../README.md`, section Demo from videos.
+`source.type` `demo` runs `.mp4` videos instead of the camera; each one gives a video with the boxes in `source.demo.output_dir`, named after it. Nothing else has to be turned on. With `output.violation.enabled` the violations are stored in `<source.demo.output_dir>/violations` (made if missing, same limits as the camera folder), never in `output.violation.output_dir`, so the retention of a demo cannot remove evidence of the camera. A video must have the frame size and the full range of the camera (convert it first; the JPEG encoder of the violation images takes full range only). How: `../../README.md`, section Demo from videos.

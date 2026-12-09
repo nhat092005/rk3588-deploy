@@ -429,6 +429,14 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     }
     std::optional<EvidenceWorker> evidence;
     if (options.violation) {
+        // The JPEG encoder takes full range only, as the camera gives.
+        if (options.inputSource == InputSource::Demo && options.violationImage &&
+            !format.fullRange) {
+            log.error("the violation images need a full range video: convert it with "
+                      "tools/generate/make_demo_video.py, or turn the violations off "
+                      "(--violation false)");
+            return std::nullopt;
+        }
         evidence = EvidenceWorker::create(options, output->imageSize(), output->imageStride(),
                                           format.fullRange, log);
         if (!evidence) {

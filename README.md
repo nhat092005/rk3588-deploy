@@ -97,7 +97,7 @@ Runs the real pipeline on `.mp4` files instead of the camera.
 "output": {"file_format": "mp4"}
 ```
 
-3. Run `./rk3588_deploy`. Each video gives `/data/demo/<video name>.mp4`.
+3. Run `./rk3588_deploy`. Each video gives `/data/demo/<video name>.mp4`, and its violations go to `/data/demo/violations/` (never `/data/violations`; `--violation false` stores none).
 
 | Rule | |
 |---|---|
