@@ -161,10 +161,10 @@ A full queue drops the frame and counts it. It never blocks the producer.
 | writer | Upright copy, outlines, labels, H.265, clip ring |
 | evidence | 2 JPEGs, `event.json`, the clip (`clip.h265` or `clip.mp4`), retention. Not started with `--violation false` |
 | archive | Segment files, only with `--archive true` |
-| session | The file of a demo video, only with `--source demo` |
+| demo video | The file of a demo video, only with `--source demo` |
 | stream | Packets to `ffmpeg`, only with `--stream true` |
 
-Camera, NPU, writer and evidence each have their own big core. The archive (core 3), the stream (core 2) and the session (core 1, the demo file) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
+Camera, NPU, writer and evidence each have their own big core. The archive (core 3), the stream (core 2) and the demo video (core 1) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
 
 ## Probes
 

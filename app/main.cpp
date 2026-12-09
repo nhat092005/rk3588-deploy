@@ -58,7 +58,7 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
         const std::string& video{videos->at(at)};
         const std::string name{std::filesystem::path{video}.stem().string()};
         log.info("video ", at + 1, " of ", videos->size(), ": ", video);
-        // Two files with the same name would write the same session file.
+        // Two files with the same name would write the same demo video file.
         if (!names.insert(name).second) {
             log.error("skipped: another video is named ", name, ", it would replace its output");
             ++failed;

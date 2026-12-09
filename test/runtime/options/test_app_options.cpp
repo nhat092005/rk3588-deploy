@@ -118,9 +118,9 @@ void checkDefaults(Check& check) {
     check.expect(options.cameraNode == defaultCameraNode, "default node");
     check.expect(options.width == frameWidth && options.height == frameHeight, "the given size");
     check.expect(options.rotation == Rotation::None, "default rotation");
-    check.expect(options.demoOutputDir == defaultSessionRoot &&
+    check.expect(options.demoOutputDir == defaultDemoRoot &&
                      near(options.demoMinFreeGb, expectedDemoMinFree),
-                 "default demo output: /data/sessions, 3 GB floor");
+                 "default demo output: /data/demo, 3 GB floor");
     check.expect(options.outputDir == defaultViolationRoot, "default output folder");
     check.expect(options.videoKbps == defaultVideoKbps, "default bitrate");
     check.expect(options.jpegQuality == defaultJpegQuality, "default quality");

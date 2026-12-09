@@ -53,8 +53,8 @@ public:
     /**
      * @brief Runs until the stop signal, AppOptions::frames frames, the end of the video (file
      *        source) or a failure, then ends the threads in order and finishes the clips that are
-     *        being recorded. A session video of a file source gets its final name only when the
-     *        run ended by the frame count or the end of the video.
+     *        being recorded. A demo video gets its final name only when the run ended by the frame
+     *        count or the end of the video.
      * @param stop The signal that ends the run.
      * @return true when it ended by the signal or by the frame count and the camera closed
      *         cleanly, false on a failure (camera, RGA, NPU, encoder), which is logged. The camera

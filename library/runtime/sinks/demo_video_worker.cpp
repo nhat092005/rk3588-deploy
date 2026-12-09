@@ -1,13 +1,12 @@
-#include "session_worker.h"
+#include "demo_video_worker.h"
 
 #include <chrono>
-#include <ctime>
 #include <filesystem>
 #include <string>
 #include <utility>
 
+#include "demo_video_writer.h"
 #include "mp4_writer.h"
-#include "session_writer.h"
 #include "video_encoder.h"
 #include "violation_retention.h"
 
@@ -23,45 +22,47 @@ constexpr std::size_t maxQueuedPackets{1024};
 constexpr std::chrono::seconds waitPeriod{1};
 } // namespace
 
-struct SessionWorker::State {
-    State(std::unique_ptr<PacketQueue> packets, SessionWriter session)
-        : packetQueue{std::move(packets)}, writer{std::move(session)} {}
+struct DemoVideoWorker::State {
+    State(std::unique_ptr<PacketQueue> packets, DemoVideoWriter demoVideo)
+        : packetQueue{std::move(packets)}, writer{std::move(demoVideo)} {}
 
     std::unique_ptr<PacketQueue> packetQueue;
-    SessionWriter writer;
-    SessionCounts counts;
+    DemoVideoWriter writer;
+    DemoVideoCounts counts;
 };
 
-std::optional<SessionWorker> SessionWorker::create(const AppOptions& options, const Logger& log) {
+std::optional<DemoVideoWorker> DemoVideoWorker::create(const AppOptions& options,
+                                                       const Logger& log) {
     const std::size_t bytesPerSecond{static_cast<std::size_t>(options.videoKbps) * bytesPerKilobit};
     const auto ringBytes{
         static_cast<std::size_t>(static_cast<double>(bytesPerSecond) * ringSeconds) * ringMargin};
     std::unique_ptr<PacketQueue> queue{
         PacketQueue::create(ringBytes, maxQueuedPackets, defaultVideoCapacity)};
-    // The file of a demo run is named after its video.
+    // The output file of a demo run is named after its input video.
     const std::string videoName{std::filesystem::path{options.demoPath}.stem().string()};
-    std::optional<SessionWriter> writer{SessionWriter::create(
-        SessionConfig{options.demoOutputDir,
-                      static_cast<std::uint64_t>(options.demoMinFreeGb * bytesPerGigabyte),
-                      defaultFileMode, nullptr, videoOutputOf(options.fileFormat), videoName},
+    std::optional<DemoVideoWriter> writer{DemoVideoWriter::create(
+        DemoVideoConfig{options.demoOutputDir,
+                        static_cast<std::uint64_t>(options.demoMinFreeGb * bytesPerGigabyte),
+                        defaultFileMode, nullptr, videoOutputOf(options.fileFormat), videoName},
         log)};
     if (!queue || !writer) {
         return std::nullopt;
     }
-    return std::optional<SessionWorker>{
-        SessionWorker{std::make_unique<State>(std::move(queue), std::move(*writer))}};
+    return std::optional<DemoVideoWorker>{
+        DemoVideoWorker{std::make_unique<State>(std::move(queue), std::move(*writer))}};
 }
 
-SessionWorker::SessionWorker(std::unique_ptr<State> initial) noexcept : state{std::move(initial)} {}
-SessionWorker::SessionWorker(SessionWorker&& other) noexcept = default;
-SessionWorker& SessionWorker::operator=(SessionWorker&& other) noexcept = default;
-SessionWorker::~SessionWorker() = default;
+DemoVideoWorker::DemoVideoWorker(std::unique_ptr<State> initial) noexcept
+    : state{std::move(initial)} {}
+DemoVideoWorker::DemoVideoWorker(DemoVideoWorker&& other) noexcept = default;
+DemoVideoWorker& DemoVideoWorker::operator=(DemoVideoWorker&& other) noexcept = default;
+DemoVideoWorker::~DemoVideoWorker() = default;
 
-PacketQueue& SessionWorker::queue() noexcept {
+PacketQueue& DemoVideoWorker::queue() noexcept {
     return *state->packetQueue;
 }
 
-void SessionWorker::run() noexcept {
+void DemoVideoWorker::run() noexcept {
     State& worker{*state};
     QueuedPacket packet;
     packet.bytes.reserve(defaultVideoCapacity);
@@ -73,7 +74,7 @@ void SessionWorker::run() noexcept {
         if (result == PopResult::Timeout) {
             continue;
         }
-        if (!worker.writer.consume(packet, std::time(nullptr))) {
+        if (!worker.writer.consume(packet)) {
             worker.counts.writeErrors.fetch_add(1);
         }
         worker.counts.bytesWritten.store(static_cast<std::int64_t>(worker.writer.bytesWritten()));
@@ -84,14 +85,14 @@ void SessionWorker::run() noexcept {
     worker.counts.stopped.store(worker.writer.stopped());
 }
 
-const SessionCounts& SessionWorker::counts() const noexcept {
+const DemoVideoCounts& DemoVideoWorker::counts() const noexcept {
     return state->counts;
 }
 
-std::string SessionWorker::path() const {
+std::string DemoVideoWorker::path() const {
     return state->writer.path();
 }
 
-bool SessionWorker::publish() {
+bool DemoVideoWorker::publish() {
     return state->writer.publish();
 }

@@ -48,7 +48,7 @@ void hintLowHeap(const Logger& log) {
 // The queues that take every packet, those that exist.
 std::vector<PacketQueue*> queuesOf(const PacketSinks& sinks) {
     std::vector<PacketQueue*> queues;
-    for (PacketQueue* queue : {sinks.recording, sinks.session, sinks.stream}) {
+    for (PacketQueue* queue : {sinks.recording, sinks.demoVideo, sinks.stream}) {
         if (queue != nullptr) {
             queues.push_back(queue);
         }

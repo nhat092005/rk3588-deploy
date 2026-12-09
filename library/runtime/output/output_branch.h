@@ -34,7 +34,7 @@ struct BranchTimes {
  */
 struct PacketSinks {
     PacketQueue* recording{nullptr};
-    PacketQueue* session{nullptr};
+    PacketQueue* demoVideo{nullptr};
     PacketQueue* stream{nullptr};
 };
 
