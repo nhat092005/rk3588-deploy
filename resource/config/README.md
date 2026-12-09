@@ -46,7 +46,7 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `source.camera.height` | `--camera-height` | none | number, see Frame size |
 | `source.camera.rotation` | `--camera-rotation` | 0 | 0, 90, 180 or 270 degrees clockwise, not used with `demo` (a video file is upright) |
 | `source.demo.path` | `--demo-path` | none | string, a `.mp4` file or a folder of them, required with `demo` |
-| `source.demo.output_dir` | `--demo-output-dir` | `/data/sessions` | string, must exist, the output video of each demo video |
+| `source.demo.output_dir` | `--demo-output-dir` | `/data/demo` | string, created if missing, the output video of each demo video |
 | `source.demo.min_free_gb` | `--demo-min-free-gb` | 3.0 | number, 0 to 100000 (0: off) |
 | `model` | `--model` | none | string, required |
 | `classes` | none | the 6 classes below | list of `{name, role}`, see Classes |

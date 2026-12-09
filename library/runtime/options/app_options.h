@@ -12,7 +12,7 @@
 #include "recording_retention.h"
 #include "rotation.h"
 #include "segment_writer.h"
-#include "session_writer.h"
+#include "demo_video_writer.h"
 #include "stream_worker.h"
 #include "video_encoder.h"
 #include "violation_retention.h"
@@ -36,7 +36,7 @@ constexpr int maxKeepDays{3650};
 constexpr double defaultMinFreeGb{static_cast<double>(defaultMinFreeBytes) / bytesPerGigabyte};
 constexpr double defaultArchiveMinFreeGb{static_cast<double>(defaultArchiveMinFreeBytes) /
                                          bytesPerGigabyte};
-constexpr double defaultDemoMinFreeGb{static_cast<double>(defaultSessionMinFreeBytes) /
+constexpr double defaultDemoMinFreeGb{static_cast<double>(defaultDemoMinFreeBytes) /
                                       bytesPerGigabyte};
 /** @brief Largest camera side accepted, in pixels. */
 constexpr int maxCameraSide{16'384};
@@ -71,7 +71,7 @@ struct AppOptions {
     std::string_view demoPath;
     /** Folder of the demo videos, never cleaned; a file stops growing when the volume has less
      *  than demoMinFreeGb free. */
-    std::string_view demoOutputDir{defaultSessionRoot};
+    std::string_view demoOutputDir{defaultDemoRoot};
     double demoMinFreeGb{defaultDemoMinFreeGb};
     /** Camera capture node. */
     std::string_view cameraNode{defaultCameraNode};
@@ -94,8 +94,8 @@ struct AppOptions {
     /** Video bitrate in kilobits per second and JPEG quality factor. */
     int videoKbps{defaultVideoKbps};
     int jpegQuality{defaultJpegQuality};
-    /** How the video files (the clip of a violation, the archive and the session) are stored: raw
-     *  H.265 or fragmented MP4. */
+    /** How the video files (the clip of a violation, the archive and the demo video) are stored:
+     * raw H.265 or fragmented MP4. */
     VideoFormat fileFormat{VideoFormat::H265};
     /** The classes of the model by index and the roles of Person, NoHelmet and NoVest. The config
      *  file gives them as `classes`; without it these are the 6 classes of the project. The class

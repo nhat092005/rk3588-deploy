@@ -27,7 +27,7 @@
 #include "output_branch.h"
 #include "postprocess.h"
 #include "record_worker.h"
-#include "session_worker.h"
+#include "demo_video_worker.h"
 #include "service_notify.h"
 #include "stall_guard.h"
 #include "stream_worker.h"
@@ -71,8 +71,8 @@ constexpr int recordCpu{3};
 // The stream thread waits for the network, and the ffmpeg it starts inherits this core: a small
 // one, apart from the five threads above and the recording.
 constexpr int streamCpu{2};
-// The session thread mostly waits for the disk and the flush every second: the last small core.
-constexpr int sessionCpu{1};
+// The demo video thread mostly waits for the disk and the flush every second: the last small core.
+constexpr int demoVideoCpu{1};
 
 double millisecondsBetween(Clock::time_point start, Clock::time_point end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
@@ -120,7 +120,7 @@ struct Parts {
     ViolationRule rule;
     SourceMapping mapping;
     std::optional<RecordWorker> record;
-    std::optional<SessionWorker> session;
+    std::optional<DemoVideoWorker> demoVideo;
     std::optional<StreamWorker> stream;
     OutputBranch output;
     // Empty when the violations are not stored (--violation false).
@@ -138,7 +138,7 @@ struct PipelineState {
           postprocessor{std::move(parts.postprocessor)}, tracker{std::move(parts.tracker)},
           partState{std::move(parts.partState)}, rule{std::move(parts.rule)},
           mapping{parts.mapping}, record{std::move(parts.record)},
-          session{std::move(parts.session)}, stream{std::move(parts.stream)},
+          demoVideo{std::move(parts.demoVideo)}, stream{std::move(parts.stream)},
           output{std::move(parts.output)}, evidence{std::move(parts.evidence)} {
         persons.reserve(maxDetections);
     }
@@ -162,7 +162,7 @@ struct PipelineState {
     SourceMapping mapping;
     // Declared before the output branch, which keeps a pointer to their queues.
     std::optional<RecordWorker> record;
-    std::optional<SessionWorker> session;
+    std::optional<DemoVideoWorker> demoVideo;
     std::optional<StreamWorker> stream;
     OutputBranch output;
     std::optional<EvidenceWorker> evidence;
@@ -382,10 +382,10 @@ std::optional<StreamWorker> makeStream(const AppOptions& options, const Logger& 
 std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     // First, so that a folder that cannot be used stops the run before the model is loaded and the
     // camera is opened.
-    std::optional<SessionWorker> session;
+    std::optional<DemoVideoWorker> demoVideo;
     if (options.inputSource == InputSource::Demo) {
-        session = SessionWorker::create(options, log);
-        if (!session) {
+        demoVideo = DemoVideoWorker::create(options, log);
+        if (!demoVideo) {
             return std::nullopt;
         }
     }
@@ -421,7 +421,7 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     }
     std::optional<StreamWorker> stream{makeStream(options, log)};
     const PacketSinks sinks{record ? &record->queue() : nullptr,
-                            session ? &session->queue() : nullptr,
+                            demoVideo ? &demoVideo->queue() : nullptr,
                             stream ? &stream->queue() : nullptr};
     std::optional<OutputBranch> output{OutputBranch::create(options, format, sinks, log)};
     if (!output) {
@@ -460,7 +460,7 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
                  std::move(logic->rule),
                  mapping,
                  std::move(record),
-                 std::move(session),
+                 std::move(demoVideo),
                  std::move(stream),
                  std::move(*output),
                  std::move(evidence)};
@@ -925,10 +925,10 @@ void streamLoop(PipelineState& state) {
     }
 }
 
-void sessionLoop(PipelineState& state) {
-    pinCurrentThread(sessionCpu, "session", state.log);
-    if (state.session) {
-        state.session->run();
+void demoVideoLoop(PipelineState& state) {
+    pinCurrentThread(demoVideoCpu, "demo video", state.log);
+    if (state.demoVideo) {
+        state.demoVideo->run();
     }
 }
 
@@ -1019,9 +1019,9 @@ bool Pipeline::run(const StopSignal& stop) {
     if (pipe.record) {
         recordThread = std::thread{[&pipe] { recordLoop(pipe); }};
     }
-    std::thread sessionThread;
-    if (pipe.session) {
-        sessionThread = std::thread{[&pipe] { sessionLoop(pipe); }};
+    std::thread demoVideoThread;
+    if (pipe.demoVideo) {
+        demoVideoThread = std::thread{[&pipe] { demoVideoLoop(pipe); }};
     }
     std::thread streamThread;
     if (pipe.stream) {
@@ -1050,14 +1050,13 @@ bool Pipeline::run(const StopSignal& stop) {
         pipe.record->queue().close();
         recordThread.join();
     }
-    if (pipe.session) {
-        pipe.session->queue().close();
-        sessionThread.join();
+    if (pipe.demoVideo) {
+        pipe.demoVideo->queue().close();
+        demoVideoThread.join();
         // A demo video that played to its end gets its final name. One that a signal or a failure
         // stopped stays a `.part`.
-        if (pipe.options.inputSource == InputSource::Demo && pipe.finished.load() &&
-            !pipe.failed.load() && !pipe.session->publish()) {
-            pipe.log.error("the session video could not be published");
+        if (pipe.finished.load() && !pipe.failed.load() && !pipe.demoVideo->publish()) {
+            pipe.log.error("the demo video could not be published");
             pipe.failed.store(true);
         }
     }
@@ -1087,11 +1086,11 @@ bool Pipeline::run(const StopSignal& stop) {
                       recorded.segmentsRemoved.load(), ", queue overflows ", queue.overflowCount(),
                       ", packets dropped ", queue.droppedCount());
     }
-    if (pipe.session) {
-        const SessionCounts& written{pipe.session->counts()};
-        const PacketQueue& queue{pipe.session->queue()};
-        const std::string path{pipe.session->path()};
-        pipe.log.info("session: ", path.empty() ? "no file" : path, " (",
+    if (pipe.demoVideo) {
+        const DemoVideoCounts& written{pipe.demoVideo->counts()};
+        const PacketQueue& queue{pipe.demoVideo->queue()};
+        const std::string path{pipe.demoVideo->path()};
+        pipe.log.info("demo video: ", path.empty() ? "no file" : path, " (",
                       written.bytesWritten.load(), " bytes), gaps ", written.gaps.load(),
                       ", write errors ", written.writeErrors.load(), ", ",
                       written.stopped.load() ? "STOPPED" : "ok", ", queue overflows ",

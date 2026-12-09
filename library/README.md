@@ -42,7 +42,7 @@
 | `store` | `ViolationStore` writes a violation, `ViolationRetention` keeps the folder within age, size and free space |
 | `clip` | `ClipRecorder`: pre-roll ring and clips of the H.265 stream |
 | `mux` | `Mp4Writer`: H.265 packets into a fragmented MP4 (libavformat of the board's ffmpeg). Cross-compile only |
-| `record` | `PacketQueue`, `SegmentWriter`, `RecordingRetention` (the archive: continuous segments within limits), `SessionWriter` (one file for a run) |
+| `record` | `PacketQueue`, `SegmentWriter`, `RecordingRetention` (the archive: continuous segments within limits), `DemoVideoWriter` (one output file per demo video) |
 
 ## `runtime`: the parts of the app
 
@@ -51,7 +51,7 @@
 | `options` | `parseOptions`: config file and flags; `listInputVideos`: the videos of the demo |
 | `stream` | `StreamWorker`, `ChildProcess`: packets to an `ffmpeg` that publishes RTSP |
 | `output` | What is done with a frame once it has its boxes: `OutputBranch` (copy, boxes, labels, H.265), `EvidenceWorker` (JPEG and clip of a violation), `FrameData` (the NPU thread to the output) |
-| `sinks` | The disk writers that run for the whole run: `RecordWorker` (archive), `SessionWorker` (session). The live stream is in `stream` |
+| `sinks` | The disk writers that run for the whole run: `RecordWorker` (archive), `DemoVideoWorker` (demo video). The live stream is in `stream` |
 | `pipeline` | `Pipeline` and its threads: takes the frames of the source, runs the model, hands the result to `output` and `sinks` |
 
 ## New library
