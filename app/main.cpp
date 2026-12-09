@@ -35,15 +35,12 @@ bool stopRequested(const StopSignal& stop) {
 
 // The demo: every video of source.demo.path, in order. A video that fails is logged and the next
 // one runs. 0 when all of them were done or a signal stopped the run, 1 when one failed.
-// The violations go to <demo output folder>/violations: the retention of the camera folder must
-// never remove real evidence for a demo.
 int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& log) {
     const std::optional<std::vector<std::string>> videos{listInputVideos(options.demoPath, log)};
     if (!videos) {
         return EXIT_FAILURE;
     }
-    const std::string violationDir{
-        (std::filesystem::path{options.demoOutputDir} / "violations").string()};
+    const std::string violationDir{demoViolationDir(options.demoOutputDir)};
     if (options.violation) {
         std::error_code error;
         std::filesystem::create_directories(violationDir, error);
@@ -51,7 +48,8 @@ int runVideos(const AppOptions& options, const StopSignal& stop, const Logger& l
             log.error("demo violation folder ", violationDir, ": ", error.message());
             return EXIT_FAILURE;
         }
-        log.info("demo violations go to ", violationDir);
+        log.info("demo violations go to ", violationDir, " (output.violation.output_dir ",
+                 options.outputDir, " is for the camera only)");
     }
     std::set<std::string> names;
     std::size_t done{0};

@@ -204,4 +204,12 @@ struct ParseResult {
 ParseResult parseOptions(const std::vector<const char*>& args, std::string_view baseDir,
                          const Logger& log);
 
+/**
+ * @brief The violation folder of a demo, `<demoOutputDir>/violations`: never the folder of the
+ *        camera, so that the retention of a demo cannot remove camera evidence.
+ * @param demoOutputDir The demo output folder (AppOptions::demoOutputDir).
+ * @return The folder path.
+ */
+std::string demoViolationDir(std::string_view demoOutputDir);
+
 #endif // APP_OPTIONS_H

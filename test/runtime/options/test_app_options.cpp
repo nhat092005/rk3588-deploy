@@ -698,6 +698,9 @@ void checkInput(Check& check, const fs::path& root) {
     std::vector<const char*> off{demo};
     off.insert(off.end(), {"--violation", "false"});
     check.expect(!parse(off).options.violation, "source: demo with --violation false stores none");
+    check.expect(demoViolationDir("/data/demo") == "/data/demo/violations" &&
+                     demoViolationDir("/data/demo/") == "/data/demo/violations",
+                 "source: the violations of a demo go below its output folder");
     std::vector<const char*> turned{demo};
     turned.insert(turned.end(), {"--camera-rotation", "180"});
     check.expect(parse(turned).options.rotation == Rotation::None,

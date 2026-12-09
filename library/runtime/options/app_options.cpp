@@ -763,3 +763,12 @@ ParseResult parseOptions(const std::vector<const char*>& args, std::string_view 
     result.status = ParseStatus::Run;
     return result;
 }
+
+std::string demoViolationDir(std::string_view demoOutputDir) {
+    std::string folder{demoOutputDir};
+    if (!folder.empty() && folder.back() != '/') {
+        folder += '/';
+    }
+    folder += "violations";
+    return folder;
+}
