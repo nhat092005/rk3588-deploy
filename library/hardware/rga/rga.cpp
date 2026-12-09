@@ -187,7 +187,8 @@ std::optional<RgaSnapshot> RgaSnapshot::create(const SnapshotConfig& config, con
         return std::nullopt;
     }
     const ImageSize rotated{scaled ? wanted : rotatedSize(size, config.rotation)};
-    log.info("snapshot ", size.width, "x", size.height, " -> ", rotated.width, "x", rotated.height);
+    log.debug("snapshot ", size.width, "x", size.height, " -> ", rotated.width, "x",
+              rotated.height);
     return std::optional<RgaSnapshot>{RgaSnapshot{config, rotated, log}};
 }
 

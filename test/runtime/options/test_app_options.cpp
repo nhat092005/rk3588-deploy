@@ -152,6 +152,7 @@ void checkDefaults(Check& check) {
     check.expect(options.maxFrames == 0, "default: no frame limit");
     check.expect(near(options.logEverySeconds, defaultLogEverySeconds),
                  "default statistics period");
+    check.expect(options.logLevel == LogLevel::Info, "default log level: info");
 }
 
 // The frame size: required, a multiple of 16, 4:3.
@@ -270,7 +271,9 @@ void checkEveryFlag(Check& check) {
                                     "--max-frames",
                                     "300",
                                     "--log-every-seconds",
-                                    "5"})};
+                                    "5",
+                                    "--log-level",
+                                    "debug"})};
     check.expect(result.status == ParseStatus::Run, "every flag together");
     const AppOptions& options{result.options};
     check.expect(options.inputSource == InputSource::Camera, "--source camera");
@@ -310,6 +313,7 @@ void checkEveryFlag(Check& check) {
                  "--stream and --stream-url");
     check.expect(options.maxFrames == customFrames, "--max-frames");
     check.expect(near(options.logEverySeconds, customLogEvery), "--log-every-seconds");
+    check.expect(options.logLevel == LogLevel::Debug, "--log-level");
 }
 
 struct Case {
@@ -445,6 +449,10 @@ std::vector<Case> cases() {
         {{"--model", "m", "--max-frames", "0"}, run, "frame count 0"},
         {{"--model", "m", "--log-every-seconds", "0"}, invalid, "statistics period 0"},
         {{"--model", "m", "--log-every-seconds", "0.5"}, run, "statistics period 0.5"},
+        {{"--model", "m", "--log-level", "error"}, run, "log level error"},
+        {{"--model", "m", "--log-level", "verbose"}, run, "log level verbose"},
+        {{"--model", "m", "--log-level", "none"}, invalid, "log level none is not offered"},
+        {{"--model", "m", "--log-level", "Debug"}, invalid, "log level in capitals"},
         // Flags of the layout before the fixed 4:3 chain.
         {{"--model", "m", "--width", "2304"}, invalid, "the old --width"},
         {{"--model", "m", "--height", "1728"}, invalid, "the old --height"},
@@ -528,7 +536,7 @@ constexpr const char* everyKeyConfig{R"({
     },
     "stream": {"enabled": true, "url": "rtsp://10.0.0.2:8554/cam"}
   },
-  "run": {"max_frames": 300, "log_every_seconds": 5}
+  "run": {"max_frames": 300, "log_every_seconds": 5, "log_level": "warn"}
 })"};
 
 // Whether `text` is the text of one of the strings that the result keeps (not a copy that moved).
@@ -571,7 +579,9 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
                  "config: output.archive");
     check.expect(options.stream && options.streamUrl == "rtsp://10.0.0.2:8554/cam",
                  "config: output.stream");
-    check.expect(options.maxFrames == customFrames && near(options.logEverySeconds, customLogEvery),
+    check.expect(options.maxFrames == customFrames &&
+                     near(options.logEverySeconds, customLogEvery) &&
+                     options.logLevel == LogLevel::Warn,
                  "config: run");
     check.expect(
         keptByResult(result, options.modelPath) && keptByResult(result, options.cameraNode) &&

@@ -60,6 +60,7 @@
   },
   "run": {
     "max_frames": 0,
-    "log_every_seconds": 1.0
+    "log_every_seconds": 10.0,
+    "log_level": "info"
   }
 }

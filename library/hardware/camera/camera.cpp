@@ -101,8 +101,8 @@ std::optional<CropRect> centeredCrop(const CropRect& bounds, int width, int heig
 }
 
 void logCrop(const Logger& log, const char* label, const CropRect& rect) noexcept {
-    log.info("CROP ", label, " left=", rect.left, " top=", rect.top, " ", rect.width, "x",
-             rect.height);
+    log.debug("CROP ", label, " left=", rect.left, " top=", rect.top, " ", rect.width, "x",
+              rect.height);
 }
 } // namespace
 
@@ -116,7 +116,7 @@ std::optional<Camera> Camera::open(const CameraConfig& config, const Logger& log
         log.error("open ", config.node, " failed: ", lastError());
         return std::nullopt;
     }
-    log.info("open ", config.node, " fd=", device.get());
+    log.debug("open ", config.node, " fd=", device.get());
 
     Camera camera{std::move(device), log};
     if (!camera.queryCapabilities() || !camera.enumerateFormats() || !camera.setCrop(config) ||
@@ -138,10 +138,10 @@ bool Camera::queryCapabilities() const noexcept {
                                  ? capability.device_caps
                                  : capability.capabilities};
     // The kernel fills these fields with zero-terminated text in __u8 arrays.
-    log.info("QUERYCAP driver=", reinterpret_cast<const char*>(&capability.driver[0]),
-             " card=", reinterpret_cast<const char*>(&capability.card[0]),
-             " bus=", reinterpret_cast<const char*>(&capability.bus_info[0]), " caps=0x",
-             Hex{caps, capsHexWidth});
+    log.debug("QUERYCAP driver=", reinterpret_cast<const char*>(&capability.driver[0]),
+              " card=", reinterpret_cast<const char*>(&capability.card[0]),
+              " bus=", reinterpret_cast<const char*>(&capability.bus_info[0]), " caps=0x",
+              Hex{caps, capsHexWidth});
 
     const bool multiPlanar{(caps & V4L2_CAP_VIDEO_CAPTURE_MPLANE) != 0};
     const bool canStream{(caps & V4L2_CAP_STREAMING) != 0};
@@ -160,8 +160,8 @@ bool Camera::enumerateFormats() const noexcept {
     description.type = captureType;
     while (retryIoctl(device.get(), VIDIOC_ENUM_FMT, &description) == 0) {
         // The kernel fills the description with zero-terminated text in a __u8 array.
-        log.info("ENUM_FMT [", description.index, "] ", fourccText(description.pixelformat).data(),
-                 " (", reinterpret_cast<const char*>(&description.description[0]), ")");
+        log.debug("ENUM_FMT [", description.index, "] ", fourccText(description.pixelformat).data(),
+                  " (", reinterpret_cast<const char*>(&description.description[0]), ")");
         foundTarget = foundTarget || description.pixelformat == targetPixelFormat;
         ++description.index;
     }
@@ -218,8 +218,8 @@ bool Camera::setCrop(const CameraConfig& config) noexcept {
     sensor = *bounds;
     crop = *applied;
     if (*applied != wanted) {
-        logCrop(log, "wanted", wanted);
-        log.warn("driver changed the crop");
+        log.warn("driver changed the crop, wanted left=", wanted.left, " top=", wanted.top, " ",
+                 wanted.width, "x", wanted.height);
     }
     return true;
 }
@@ -247,8 +247,8 @@ bool Camera::setFormat(const CameraConfig& config) noexcept {
     }
     const v4l2_pix_format_mplane& pix{current.fmt.pix_mp};
     const std::size_t planeTotal{pix.num_planes};
-    log.info("G_FMT ", pix.width, "x", pix.height, " ", fourccText(pix.pixelformat).data(),
-             " planes=", planeTotal);
+    log.debug("G_FMT ", pix.width, "x", pix.height, " ", fourccText(pix.pixelformat).data(),
+              " planes=", planeTotal);
     if (pix.pixelformat != targetPixelFormat) {
         log.error("driver changed pixelformat to ", fourccText(pix.pixelformat).data());
         return false;
@@ -258,8 +258,8 @@ bool Camera::setFormat(const CameraConfig& config) noexcept {
         return false;
     }
     for (std::size_t plane{0}; plane < planeTotal; ++plane) {
-        log.info("  plane ", plane, " bytesperline=", pix.plane_fmt[plane].bytesperline,
-                 " sizeimage=", pix.plane_fmt[plane].sizeimage);
+        log.debug("  plane ", plane, " bytesperline=", pix.plane_fmt[plane].bytesperline,
+                  " sizeimage=", pix.plane_fmt[plane].sizeimage);
         sizeImage.at(plane) = pix.plane_fmt[plane].sizeimage;
     }
     if (pix.width != width || pix.height != height) {
@@ -268,7 +268,7 @@ bool Camera::setFormat(const CameraConfig& config) noexcept {
         return false;
     }
     const bool fullRange{pix.quantization == V4L2_QUANTIZATION_FULL_RANGE};
-    log.info("  quantization ", fullRange ? "full range" : "limited or default");
+    log.debug("  quantization ", fullRange ? "full range" : "limited or default");
     acceptedFormat = CameraFormat{static_cast<int>(pix.width), static_cast<int>(pix.height),
                                   static_cast<int>(pix.plane_fmt[0].bytesperline), fullRange};
     planes = planeTotal;
@@ -309,8 +309,8 @@ bool Camera::queryBufferLengths() noexcept {
     }
     for (std::size_t plane{0}; plane < planes; ++plane) {
         const std::size_t length{planeInfo.at(plane).length};
-        log.info("  plane ", plane, " buffer length=", length, " (sizeimage ", sizeImage.at(plane),
-                 ")");
+        log.debug("  plane ", plane, " buffer length=", length, " (sizeimage ", sizeImage.at(plane),
+                  ")");
         if (length < sizeImage.at(plane)) {
             log.error("driver buffer length ", length, " is below sizeimage");
             return false;
@@ -335,7 +335,7 @@ bool Camera::allocateBuffers(const CameraConfig& config) noexcept {
         return false;
     }
     const std::size_t granted{request.count};
-    log.info("REQBUFS asked ", config.buffers, " got ", granted);
+    log.debug("REQBUFS asked ", config.buffers, " got ", granted);
     if (granted < minBuffers) {
         log.error("need at least ", minBuffers, " buffers");
         return false;

@@ -81,18 +81,20 @@ int main(int argc, char** argv) {
     if (parsed.status != ParseStatus::Run) {
         return parsed.status == ParseStatus::Help ? EXIT_SUCCESS : exitUsage;
     }
+    // The parser logs at Info. Everything after it follows --log-level.
+    const Logger runLog{"APP", parsed.options.logLevel};
     // A stream that was asked for must work: better to stop now than to run without it.
-    if (parsed.options.stream && !checkStreamReady(parsed.options.streamUrl, log)) {
+    if (parsed.options.stream && !checkStreamReady(parsed.options.streamUrl, runLog)) {
         return EXIT_FAILURE;
     }
-    const std::optional<StopSignal> stop{StopSignal::create(log)};
+    const std::optional<StopSignal> stop{StopSignal::create(runLog)};
     if (!stop) {
         return EXIT_FAILURE;
     }
     if (parsed.options.inputSource == InputSource::Demo) {
-        return runVideos(parsed.options, *stop, log);
+        return runVideos(parsed.options, *stop, runLog);
     }
-    std::optional<Pipeline> pipeline{Pipeline::create(parsed.options, log)};
+    std::optional<Pipeline> pipeline{Pipeline::create(parsed.options, runLog)};
     if (!pipeline) {
         return EXIT_FAILURE;
     }
