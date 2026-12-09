@@ -340,6 +340,17 @@ bool setLogEverySeconds(AppOptions& options, const char* text) {
     return true;
 }
 
+bool setLogLevel(AppOptions& options, const char* text) {
+    // In the order of LogLevel after None, which is not offered: it would hide the errors.
+    constexpr std::array<std::string_view, 5> names{"error", "warn", "info", "debug", "verbose"};
+    const auto found{std::find(names.begin(), names.end(), std::string_view{text})};
+    if (found == names.end()) {
+        return false;
+    }
+    options.logLevel = static_cast<LogLevel>(found - names.begin() + 1);
+    return true;
+}
+
 using Setter = bool (*)(AppOptions&, const char*);
 
 struct Flag {
@@ -352,7 +363,7 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 36> flags{{
+constexpr std::array<Flag, 37> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
     {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
@@ -435,6 +446,8 @@ constexpr std::array<Flag, 36> flags{{
      "run.max_frames"},
     {"--log-every-seconds", setLogEverySeconds, "seconds between two lines of statistics",
      JsonKind::Number, "run.log_every_seconds"},
+    {"--log-level", setLogLevel, "log lines to print: error, warn, info, debug or verbose",
+     JsonKind::String, "run.log_level"},
 }};
 
 void logUsage(const char* program, const Logger& log) {

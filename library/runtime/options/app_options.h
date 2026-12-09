@@ -21,7 +21,7 @@
 
 /** @brief Defaults of the options that no library owns. */
 constexpr std::string_view defaultCameraNode{"/dev/video11"};
-constexpr double defaultLogEverySeconds{1.0};
+constexpr double defaultLogEverySeconds{10.0};
 /** @brief Seconds of video kept before and recorded after a violation. */
 constexpr double defaultClipPreSeconds{5.0};
 constexpr double defaultClipPostSeconds{5.0};
@@ -137,6 +137,8 @@ struct AppOptions {
     std::int64_t maxFrames{0};
     /** Seconds between two lines of statistics. */
     double logEverySeconds{defaultLogEverySeconds};
+    /** Most detailed level of the log lines of the run. */
+    LogLevel logLevel{LogLevel::Info};
 };
 
 /** @brief What parseOptions found. */
@@ -187,7 +189,7 @@ struct ParseResult {
  * --violation-clip-pre-seconds, --violation-clip-post-seconds, --archive (true or false),
  * --archive-output-dir, --archive-segment-seconds, --archive-max-storage-gb, --archive-keep-days,
  * --archive-min-free-gb, --stream (true or false), --stream-url, --max-frames,
- * --log-every-seconds.
+ * --log-every-seconds, --log-level (error, warn, info, debug or verbose).
  *
  * The config file is one JSON object in the order of the data: `source` (`type`, the groups
  * `camera` and `demo`), `model`, `classes`, `rule`, `output` (`video_kbps`, `jpeg_quality`,

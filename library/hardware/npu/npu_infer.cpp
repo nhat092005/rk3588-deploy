@@ -125,9 +125,9 @@ bool describeModel(NpuState& state) {
         state.log.error("the model input is not a 3 channel image");
         return false;
     }
-    state.log.info("NPU input: ", state.inputSize.width, "x", state.inputSize.height,
-                   " size=", state.inputAttr.size,
-                   " size_with_stride=", state.inputAttr.size_with_stride);
+    state.log.debug("NPU input: ", state.inputSize.width, "x", state.inputSize.height,
+                    " size=", state.inputAttr.size,
+                    " size_with_stride=", state.inputAttr.size_with_stride);
     // The data is handed over as uint8 NHWC, the layout of the RGB output of RgaPreprocess.
     state.inputAttr.type = RKNN_TENSOR_UINT8;
     state.inputAttr.fmt = RKNN_TENSOR_NHWC;
@@ -153,8 +153,8 @@ bool describeModel(NpuState& state) {
         request.index = index;
         request.buf = values.data();
         request.size = static_cast<std::uint32_t>(values.size() * sizeof(float));
-        state.log.info("NPU output ", index, ": ", attr.n_elems, " values, ",
-                       get_format_string(attr.fmt));
+        state.log.debug("NPU output ", index, ": ", attr.n_elems, " values, ",
+                        get_format_string(attr.fmt));
     }
     return true;
 }

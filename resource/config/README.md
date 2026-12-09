@@ -75,7 +75,8 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `output.stream.enabled` | `--stream` | `false` | `true` or `false` |
 | `output.stream.url` | `--stream-url` | `rtsp://127.0.0.1:8554/live` | string, `rtsp://host[:port]/path` |
 | `run.max_frames` | `--max-frames` | 0 | number, 0 to 10^12 (0: no limit) |
-| `run.log_every_seconds` | `--log-every-seconds` | 1.0 | number, above 0 to 3600 |
+| `run.log_every_seconds` | `--log-every-seconds` | 10.0 | number, above 0 to 3600 |
+| `run.log_level` | `--log-level` | `info` | string, `error`, `warn`, `info`, `debug` or `verbose` |
 
 ## Classes
 

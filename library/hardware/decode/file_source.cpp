@@ -333,10 +333,10 @@ bool FileSource::State::configure(MppFrame frame) {
     format.matrix = chooseMatrix(mpp_frame_get_colorspace(frame), fullRange, height, log);
     held.assign(fileSourceBuffers, nullptr);
     configured = true;
-    log.info("decoder: ", width, "x", height, " stride ", horStride, "x", verStride, ", ",
-             fileSourceBuffers, " buffers of ", bufferBytes, " bytes, ",
-             fullRange ? "full" : "limited", " range, ",
-             format.matrix == ColorMatrix::Bt709 ? "BT.709" : "BT.601");
+    log.debug("decoder: ", width, "x", height, " stride ", horStride, "x", verStride, ", ",
+              fileSourceBuffers, " buffers of ", bufferBytes, " bytes, ",
+              fullRange ? "full" : "limited", " range, ",
+              format.matrix == ColorMatrix::Bt709 ? "BT.709" : "BT.601");
     return true;
 }
 
