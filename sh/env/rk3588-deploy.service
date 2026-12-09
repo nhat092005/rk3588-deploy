@@ -13,7 +13,7 @@ Type=notify
 NotifyAccess=main
 User=@USER@
 WorkingDirectory=@DEPLOY_DIR@
-ExecStart=@DEPLOY_DIR@/bin/rk3588_deploy --input-source camera
+ExecStart=@DEPLOY_DIR@/bin/rk3588_deploy --source camera
 # A failure (exit code not 0, a signal other than SIGTERM, the watchdog) restarts the app;
 # systemctl stop does not.
 Restart=on-failure
