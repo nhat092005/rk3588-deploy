@@ -1,13 +1,16 @@
-"""Convert videos for the demo: the frame size of the config, 30 fps.
+"""Convert videos for the demo: frame size and colours of the camera.
 
 The app runs a demo video through the camera chain unchanged, so the
 video must have the frame size of ``source.camera`` in the config
 (2304x1728, 4:3); the app refuses any other size. Each video is scaled
 to fit that size, keeping its proportions, and centred on grey 114 bars
 (the padding value of model_io.preprocess and of the training
-letterbox), at 30 fps like the camera. A 1920x1080 video becomes
-2304x1296 with bars of 216 rows at the top and the bottom. H.264
-(libx264, CRF 18, 8-bit 4:2:0, BT.709 limited range as the source), no
+letterbox). A 1920x1080 video becomes 2304x1296 with bars of 216 rows
+at the top and the bottom. A video above 30 fps (the camera rate) is
+brought down to 30 fps; a slower one keeps its rate, so no frame is
+repeated. H.264 (libx264, CRF 18, 8-bit 4:2:0), BT.601 matrix and full
+range like the camera: the JPEG encoder of the violation evidence takes
+full range only. Primaries and transfer stay those of the source. No
 audio.
 
 Usage: make_demo_video.py VIDEO [VIDEO ...] --output-dir DIR
@@ -20,6 +23,7 @@ import argparse
 import json
 import subprocess
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 DEFAULT_CONFIG = (
@@ -52,13 +56,44 @@ def frame_size(config: Path) -> tuple[int, int]:
     return int(camera["width"]), int(camera["height"])
 
 
+def frame_rate(video: Path) -> Fraction | None:
+    """Return the frame rate of the video stream, None if unknown."""
+    result = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-select_streams",
+            "v:0",
+            "-show_entries",
+            "stream=r_frame_rate",
+            "-of",
+            "csv=p=0",
+            str(video),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return Fraction(result.stdout.strip())
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
 def convert(video: Path, out: Path, width: int, height: int) -> bool:
     """Run ffmpeg on one video, return whether it succeeded."""
+    rate = frame_rate(video)
+    if rate is None:
+        print(f"{video}: frame rate unknown")
+        return False
     scale = (
         f"scale={width}:{height}"
         ":force_original_aspect_ratio=decrease:flags=bicubic"
+        ":out_color_matrix=bt601:out_range=pc"
     )
     pad = f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={BAR_GREY}"
+    fps = f"fps={FPS}," if rate > FPS else ""
     command = [
         "ffmpeg",
         "-hide_banner",
@@ -68,7 +103,7 @@ def convert(video: Path, out: Path, width: int, height: int) -> bool:
         "-i",
         str(video),
         "-vf",
-        f"fps={FPS},{scale},{pad},format=yuv420p",
+        f"{fps}{scale},{pad},format=yuv420p",
         "-an",
         "-c:v",
         "libx264",
@@ -77,13 +112,9 @@ def convert(video: Path, out: Path, width: int, height: int) -> bool:
         "-preset",
         "medium",
         "-colorspace",
-        "bt709",
-        "-color_primaries",
-        "bt709",
-        "-color_trc",
-        "bt709",
+        "smpte170m",
         "-color_range",
-        "tv",
+        "pc",
         "-movflags",
         "+faststart",
         str(out),
@@ -108,7 +139,7 @@ def main() -> int:
             continue
         ok = convert(video, out, width, height)
         state = "ok" if ok else "FAILED"
-        print(f"{video} -> {out} {width}x{height} {FPS} fps: {state}")
+        print(f"{video} -> {out} {width}x{height}: {state}")
         failed += 0 if ok else 1
     return 1 if failed else 0
 
