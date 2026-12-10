@@ -40,9 +40,10 @@
       "min_free_gb": 2.0,
       "image": true,
       "clip": {
-        "enabled": true,
+        "enabled": false,
         "pre_seconds": 5.0,
-        "post_seconds": 5.0
+        "post_seconds": 5.0,
+        "max_storage_gb": 3.0
       }
     },
     "archive": {

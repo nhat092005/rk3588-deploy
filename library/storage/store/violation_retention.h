@@ -73,13 +73,6 @@ public:
     void add(const std::string& directory);
 
     /**
-     * @brief Counts bytes added to a violation (its clip arrived later).
-     * @param directory The path that ViolationStore::save() returned.
-     * @param bytes Size of the file.
-     */
-    void addBytes(const std::string& directory, std::uint64_t bytes);
-
-    /**
      * @brief Removes the violations that break a limit, oldest first, and reports whether there is
      *        room to write.
      * @param now The time to measure the age against.

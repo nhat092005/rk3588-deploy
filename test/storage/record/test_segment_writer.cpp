@@ -152,7 +152,8 @@ std::size_t hiddenFiles(const fs::path& directory) {
     return count;
 }
 
-// A format that writes two characters for a packet (its value and k or d) and E for the end.
+// A format that writes two characters for a packet (its value and k or d), F for a flush and E for
+// the end.
 class MarkWriter final : public VideoFileWriter {
 public:
     MarkWriter(int descriptor, const Logger& logger) : file{descriptor}, log{logger} {}
@@ -162,7 +163,7 @@ public:
         return put(std::string{static_cast<char>('0' + data[0]), keyFrame ? 'k' : 'd'});
     }
     bool flush() override {
-        return true;
+        return put("F");
     }
     bool finish() override {
         return put("E");
@@ -209,6 +210,38 @@ void checkFormat(Check& check, const fs::path& root, const Logger& log) {
         !SegmentWriter::create(
             SegmentConfig{text, segmentLength, defaultFileMode, VideoOutput{".mp4", nullptr}}, log),
         "a format without a writer is refused");
+}
+
+// The open segment, and the flush of the file at every key frame but the first.
+void checkSync(Check& check, const fs::path& root, const Logger& log) {
+    const std::string text{root.string()};
+    SegmentConfig config;
+    config.root = text;
+    config.segmentSeconds = segmentLength;
+    config.output = VideoOutput{".mp4", &makeMarkWriter};
+    config.syncKeyFrames = true;
+    std::optional<SegmentWriter> writer{SegmentWriter::create(config, log)};
+    if (!writer) {
+        check.expect(false, "a writer that flushes is created");
+        return;
+    }
+    const fs::path day{root / "2026-11-18"};
+    const std::time_t start{at(Hms{hourOfFirst, minuteOfFirst, 0})};
+    check.expect(!writer->openSegment(), "no segment is open yet");
+    check.expect(writer->consume(packet(packetB, true, timeSecondFrame), start, true) &&
+                     writer->consume(packet(packetC, false, timeThird), start, true) &&
+                     writer->consume(packet(packetD, true, timeOneSecond), start, true) &&
+                     writer->consume(packet(packetE, false, timeBeforeEnd), start, true),
+                 "the packets of a segment that is flushed");
+    const std::optional<OpenSegment> open{writer->openSegment()};
+    check.expect(open && open->path == (day / "093000.mp4").string() &&
+                     open->startSeconds == timeSecondFrame,
+                 "the open segment has its final name and its first time");
+    check.expect(readText(day / ".093000.mp4.tmp") == "2k3d4kF5d",
+                 "the file is flushed at the second key frame");
+    writer->finish();
+    check.expect(!writer->openSegment() && readText(day / "093000.mp4") == "2k3d4kF5dE",
+                 "and is complete at the end");
 }
 
 void checkSegments(Check& check, const fs::path& root, const Logger& log) {
@@ -311,7 +344,7 @@ void checkMode(Check& check, const fs::path& root, const Logger& log) {
     check.expect(writer.consume(packet(packetA, true, 0.0), at(Hms{hourOfFirst, 0, 0}), true),
                  "a segment");
     writer.finish();
-    struct stat info {};
+    struct stat info{};
     const std::string path{(root / "2026-11-18" / "090000.h265").string()};
     check.expect(::stat(path.c_str(), &info) == 0 && (info.st_mode & modeMask) == wideMode,
                  "the mode is applied whatever the umask");
@@ -387,6 +420,7 @@ int main() {
     Check check{report};
     withRoot(check, log, checkSegments);
     withRoot(check, log, checkFormat);
+    withRoot(check, log, checkSync);
     withRoot(check, log, checkGapAndRefusal);
     withRoot(check, log, checkNames);
     withRoot(check, log, checkMode);

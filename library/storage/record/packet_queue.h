@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <vector>
 
 /** @brief A packet that PacketQueue::popFor() hands out. */
@@ -21,6 +22,13 @@ struct QueuedPacket {
     bool afterGap{false};
 };
 
+/** @brief What PacketQueue::peek() says of the oldest packet. */
+struct PacketHead {
+    bool keyFrame{false};
+    /** Time of the frame, in seconds. */
+    double seconds{0.0};
+};
+
 /** @brief What PacketQueue::popFor() found. */
 enum class PopResult : std::uint8_t { Packet, Timeout, Closed };
 
@@ -32,7 +40,9 @@ enum class PopResult : std::uint8_t { Packet, Timeout, Closed };
  * One producer and one consumer. push() never waits: when the queue is full the packet is
  * dropped, and so is every packet after it until the next key frame that fits, which comes out
  * marked `afterGap`. A stream with a hole in the middle cannot be decoded from there, so the
- * consumer starts a new file at that key frame. Not copyable, not movable (it owns a mutex).
+ * consumer starts a new file at that key frame. A consumer that does not need the packets yet can
+ * leave them in and drop the old ones (dropBefore()): the queue then holds the last seconds of the
+ * stream. Not copyable, not movable (it owns a mutex).
  */
 class PacketQueue {
 public:
@@ -72,6 +82,21 @@ public:
      */
     PopResult popFor(QueuedPacket& out, std::chrono::milliseconds timeout);
 
+    /** @brief The oldest packet, left in the queue, or empty when there is none. */
+    std::optional<PacketHead> peek() const;
+
+    /** @brief Time of the last packet that push() kept, popped or not, or empty before the first.
+     */
+    std::optional<double> newestSeconds() const;
+
+    /**
+     * @brief Drops the packets that are older than the newest key frame at or before a time, so
+     * that the oldest packet left can be decoded from. Drops nothing when there is no such key
+     *        frame. For the consumer; not counted in droppedCount().
+     * @param seconds The time that must stay covered.
+     */
+    void dropBefore(double seconds);
+
     /** @brief Refuses new packets and wakes a waiting popFor(). Packets already in are still
      *         delivered. */
     void close();
@@ -109,6 +134,7 @@ private:
     std::size_t used{0};
     std::size_t first{0};
     std::size_t count{0};
+    std::optional<double> newest;
     bool dropping{false};
     bool finished{false};
     std::size_t overflows{0};

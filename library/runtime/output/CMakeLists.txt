@@ -1,6 +1,6 @@
 # What the pipeline does with a frame once it has its boxes: the upright copy, the boxes and labels,
-# the H.265 video, the clips and the JPEG evidence of a violation. It links the board libraries, so
-# it is cross-compile only.
+# the H.265 video and the JPEG evidence of a violation. It links the board libraries, so it is
+# cross-compile only.
 if(CMAKE_CROSSCOMPILING)
     add_library(
         output_lib STATIC frame_slot.cpp evidence_hub.cpp evidence_worker.cpp output_branch.cpp
@@ -22,6 +22,6 @@ if(CMAKE_CROSSCOMPILING)
                rule_lib
                tracker_lib
                postproc_lib
-        PRIVATE mux_lib video_lib
+        PRIVATE video_lib
     )
 endif()

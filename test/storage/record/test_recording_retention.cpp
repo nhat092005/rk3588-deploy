@@ -247,6 +247,27 @@ void checkFreeSpace(Check& check, const fs::path& root, const Logger& log) {
     check.expect(fs::exists(foreign), "the foreign file stays");
 }
 
+// keepLeftovers: the files of an interrupted run get their names, the empty ones go.
+void checkLeftovers(Check& check, const fs::path& root, const Logger& log) {
+    const fs::path cut{makeFile(root, "2026-11-17", ".100300.mp4.tmp", segmentBytes)};
+    const fs::path empty{makeFile(root, "2026-11-17", ".100400.mp4.tmp", 0)};
+    const fs::path taken{makeFile(root, "2026-11-17", ".100500.mp4.tmp", segmentBytes)};
+    (void)makeFile(root, "2026-11-17", "100500.mp4", segmentBytes);
+    const fs::path foreign{makeFile(root, "2026-11-17", ".notes.tmp", segmentBytes)};
+    const std::string text{root.string()};
+    RecordingRetentionConfig config{configFor(text, unlimited, sevenDays, 0)};
+    config.keepLeftovers = true;
+    const std::optional<RecordingRetention> retention{RecordingRetention::create(config, log)};
+    check.expect(retention && retention->recoveredCount() == 1 && !fs::exists(cut) &&
+                     fs::file_size(root / "2026-11-17" / "100300.mp4") == segmentBytes,
+                 "a leftover gets its final name");
+    check.expect(retention && retention->sweptCount() == two && !fs::exists(empty) &&
+                     !fs::exists(taken),
+                 "an empty one, and one whose name is taken, are removed");
+    check.expect(retention && retention->count() == two, "the kept one counts as a segment");
+    check.expect(fs::exists(foreign), "a foreign file stays");
+}
+
 void checkConfig(Check& check, const fs::path& root, const Logger& log) {
     const std::string text{root.string()};
     check.expect(!RecordingRetention::create(configFor(text, 0, sevenDays, 0), log),
@@ -278,6 +299,7 @@ int main() {
     withRoot(check, log, checkBytes);
     withRoot(check, log, checkAdd);
     withRoot(check, log, checkFreeSpace);
+    withRoot(check, log, checkLeftovers);
     withRoot(check, log, checkConfig);
     if (check.ok()) {
         report.info("PASS");

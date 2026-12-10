@@ -110,6 +110,8 @@ void checkScan(Check& check, const fs::path& root, const Logger& log) {
     (void)makeViolation(root, "2026-11-17", "102000_id3_NoHelmetNoVest", smallViolation);
     // None of these is ours.
     (void)makeViolation(root, "2026-11-17", "notes", smallViolation);
+    const fs::path halfLinked{root / "2026-11-17" / "100000_id1_NoHelmet"};
+    std::ofstream{halfLinked / ".clip.json.tmp"} << "x";
     (void)makeViolation(root, "2026-11-17", ".101500_id3_NoHelmet.tmp", smallViolation);
     (void)makeViolation(root, "2026-11-17", ".101600_id3_NoHelmet_2.tmp", smallViolation);
     (void)makeViolation(root, "2026-11-17", ".notes.tmp", smallViolation);
@@ -157,6 +159,9 @@ void checkScan(Check& check, const fs::path& root, const Logger& log) {
                      !fs::exists(root / "2026-11-17" / ".101500_id3_NoHelmet.tmp") &&
                      !fs::exists(root / "2026-11-17" / ".101600_id3_NoHelmet_2.tmp"),
                  "the leftover temporary directories are removed");
+    check.expect(fs::exists(halfLinked / "original.jpg") &&
+                     !fs::exists(halfLinked / ".clip.json.tmp"),
+                 "the clip link that was being written goes, its violation stays");
     check.expect(fs::exists(root / "2026-11-17" / ".notes.tmp") &&
                      fs::exists(root / "2026-11-17" / "101700_id3_NoHelmet.tmp") &&
                      fs::exists(root / "2026-11-17" / ".101800_id3_Weird.tmp") &&
@@ -230,23 +235,28 @@ void checkAddedViolations(Check& check, const fs::path& root, const Logger& log)
     retention->add(older.string());
     check.expect(retention->count() == two && retention->totalBytes() == two * smallViolation,
                  "two added violations");
-    // The clip of the newer one arrives: 1000 + 1000 + 1000 is over the limit of 2500.
-    retention->addBytes(newer.string(), smallViolation);
-    check.expect(retention->totalBytes() == three * smallViolation, "addBytes raises the total");
+    // 1000 + 1000 + 1000 is over the limit of 2500.
+    const fs::path newest{makeViolation(root, "2026-11-18", "090000_id5_NoVest", smallViolation)};
+    retention->add(newest.string());
+    check.expect(retention->totalBytes() == three * smallViolation, "a third raises the total");
     check.expect(retention->enforce(nowTime()), "room after removing");
-    check.expect(!fs::exists(older) && fs::exists(newer), "the older violation was removed");
+    check.expect(!fs::exists(older) && fs::exists(newer) && fs::exists(newest),
+                 "the oldest violation was removed");
     retention->add((root / "not-a-violation").string());
-    check.expect(retention->count() == 1, "a path that is not a violation is not counted");
-    // The bytes added later belong to the entry: removing it takes them away too.
-    std::optional<ViolationRetention> tight{
-        ViolationRetention::create(configFor(text, limitOfOneAndHalf, thirtyDays, 0), log)};
-    const fs::path clipped{makeViolation(root, "2026-11-18", "090000_id5_NoVest", smallViolation)};
-    if (tight) {
-        tight->add(clipped.string());
-        tight->addBytes(clipped.string(), smallViolation);
-        check.expect(tight->enforce(nowTime()) && tight->totalBytes() == 0 && tight->count() == 0,
-                     "the bytes of a clip leave with its violation");
-    }
+    check.expect(retention->count() == two, "a path that is not a violation is not counted");
+}
+
+// The videos of the violations live below the same root (clips/<day>/<time>.mp4): they are not
+// violations, whatever their names.
+void checkClipFolder(Check& check, const fs::path& root, const Logger& log) {
+    (void)makeViolation(root, "2026-11-17", "100000_id2_NoHelmet", smallViolation);
+    const fs::path inClips{makeViolation(root / "clips", "2026-11-01", "100000", smallViolation)};
+    const std::string text{root.string()};
+    std::optional<ViolationRetention> retention{
+        ViolationRetention::create(configFor(text, unlimited, thirtyDays, unlimited), log)};
+    check.expect(retention && retention->count() == 1, "the clips are not counted");
+    check.expect(retention && !retention->enforce(nowTime()) && fs::exists(inClips),
+                 "nor removed when there is no room");
 }
 
 void checkFreeSpace(Check& check, const fs::path& root, const Logger& log) {
@@ -301,6 +311,7 @@ int main() {
     withRoot(check, log, checkAge);
     withRoot(check, log, checkBytes);
     withRoot(check, log, checkAddedViolations);
+    withRoot(check, log, checkClipFolder);
     withRoot(check, log, checkFreeSpace);
     withRoot(check, log, checkRescanAndConfig);
     if (check.ok()) {

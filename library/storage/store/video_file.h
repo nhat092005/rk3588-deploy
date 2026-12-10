@@ -22,15 +22,6 @@ enum class VideoFormat : std::uint8_t {
 constexpr std::string_view h265Suffix{".h265"};
 constexpr std::string_view mp4Suffix{".mp4"};
 
-/** @brief One packet (one frame) of a video that is kept in a block of bytes: the packets follow
- *         each other in the block, so a place is the sum of the sizes before it. */
-struct PacketInfo {
-    std::size_t size{0};
-    bool keyFrame{false};
-    /** Time of the frame, in seconds. */
-    double seconds{0.0};
-};
-
 /**
  * @brief The format that a name stands for.
  * @param name "h265" or "mp4", nothing else.

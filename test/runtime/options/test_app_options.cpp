@@ -133,8 +133,11 @@ void checkDefaults(Check& check) {
     check.expect(near(options.clipPreSeconds, defaultClipPreSeconds) &&
                      near(options.clipPostSeconds, defaultClipPostSeconds),
                  "default clip times");
-    check.expect(options.violation && options.violationImage && options.violationClip,
-                 "default violations: stored with images and clip");
+    check.expect(options.violation && options.violationImage && !options.violationClip,
+                 "default violations: stored with images, without a clip");
+    check.expect(near(options.clipMaxStorageGb, defaultClipMaxStorageGb), "default clip storage");
+    check.expect(near(clipMinFreeGb(options), expectedMinFree + clipFloorMarginGb),
+                 "the clips leave 1 GB more than the violations");
     check.expect(options.fileFormat == VideoFormat::H265, "default file format: h265");
     check.expect(near(options.maxStorageGb, defaultMaxStorageGb) &&
                      options.keepDays == defaultKeepDays,
@@ -227,7 +230,9 @@ void checkEveryFlag(Check& check) {
                                     "--violation-image",
                                     "false",
                                     "--violation-clip",
-                                    "false",
+                                    "true",
+                                    "--violation-clip-max-storage-gb",
+                                    "2.5",
                                     "--file-format",
                                     "mp4",
                                     "--video-kbps",
@@ -285,8 +290,10 @@ void checkEveryFlag(Check& check) {
                      near(options.demoMinFreeGb, customDemoMinFree),
                  "--demo-path, --demo-output-dir and --demo-min-free-gb");
     check.expect(options.outputDir == "/tmp/out", "--violation-output-dir");
-    check.expect(!options.violation && !options.violationImage && !options.violationClip,
+    check.expect(!options.violation && !options.violationImage && options.violationClip,
                  "--violation, --violation-image and --violation-clip");
+    check.expect(near(options.clipMaxStorageGb, customArchiveStorage),
+                 "--violation-clip-max-storage-gb");
     check.expect(options.fileFormat == VideoFormat::Mp4, "--file-format");
     check.expect(options.videoKbps == customKbps, "--video-kbps");
     check.expect(options.jpegQuality == customQuality, "--jpeg-quality");
@@ -362,28 +369,33 @@ std::vector<Case> cases() {
         {{"--model", "m", "--min-confidence", "0"}, run, "confidence 0"},
         {{"--model", "m", "--min-confidence", "1"}, run, "confidence 1"},
         {{"--model", "m", "--violation-clip-pre-seconds", "-1"}, invalid, "negative pre time"},
-        {{"--model", "m", "--violation-clip-pre-seconds", "61"}, invalid, "pre time above limit"},
-        {{"--model", "m", "--violation-clip-pre-seconds", "60"}, run, "pre time at the limit"},
-        {{"--model", "m", "--violation-clip-pre-seconds", "0", "--violation-clip-post-seconds",
-          "0"},
+        {{"--model", "m", "--violation-clip-pre-seconds", "15.5"}, invalid, "pre time above limit"},
+        {{"--model", "m", "--violation-clip-pre-seconds", "15"}, run, "pre time at the limit"},
+        {{"--model", "m", "--violation-clip", "true", "--violation-clip-pre-seconds", "0",
+          "--violation-clip-post-seconds", "0"},
          invalid,
          "a clip that is on with no time"},
         {{"--model", "m", "--violation-clip-pre-seconds", "0"}, run, "pre 0, post stays 5"},
-        {{"--model", "m", "--violation-clip", "false", "--violation-clip-pre-seconds", "0",
-          "--violation-clip-post-seconds", "0"},
+        {{"--model", "m", "--violation-clip-pre-seconds", "0", "--violation-clip-post-seconds",
+          "0"},
          run,
-         "no clip: off, with no time"},
-        {{"--model", "m", "--violation", "false", "--violation-clip-pre-seconds", "0",
-          "--violation-clip-post-seconds", "0"},
+         "no clip: off by default, with no time"},
+        {{"--model", "m", "--violation", "false", "--violation-clip", "true",
+          "--violation-clip-pre-seconds", "0", "--violation-clip-post-seconds", "0"},
          run,
          "no violations stored: the clip times do not matter"},
-        {{"--model", "m", "--source", "demo", "--demo-path", "demo", "--violation-clip-pre-seconds",
-          "0", "--violation-clip-post-seconds", "0"},
+        {{"--model", "m", "--source", "demo", "--demo-path", "demo", "--violation-clip", "true",
+          "--violation-clip-pre-seconds", "0", "--violation-clip-post-seconds", "0"},
          invalid,
          "demo: the violations are stored, so a clip with no time is refused"},
         {{"--model", "m", "--violation-clip-post-seconds", "-0.5"}, invalid, "negative post time"},
         {{"--model", "m", "--violation-clip-post-seconds", "60.5"}, invalid, "post above limit"},
         {{"--model", "m", "--violation-clip-post-seconds", "x"}, invalid, "post time not a number"},
+        {{"--model", "m", "--violation-clip-post-seconds", "60"}, run, "post time at the limit"},
+        {{"--model", "m", "--violation-clip-max-storage-gb", "0"}, invalid, "clip storage 0"},
+        {{"--model", "m", "--violation-clip-max-storage-gb", "100001"},
+         invalid,
+         "clip storage above"},
         {{"--model", "m", "--violation", "true"}, run, "--violation true"},
         {{"--model", "m", "--violation", "false"}, run, "--violation false"},
         {{"--model", "m", "--violation", "1"}, invalid, "--violation 1"},
@@ -524,7 +536,7 @@ constexpr const char* everyKeyConfig{R"({
       "keep_days": 7,
       "min_free_gb": 1,
       "image": false,
-      "clip": {"enabled": false, "pre_seconds": 2.5, "post_seconds": 7}
+      "clip": {"enabled": true, "pre_seconds": 2.5, "post_seconds": 7, "max_storage_gb": 2.5}
     },
     "archive": {
       "enabled": true,
@@ -563,8 +575,10 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
                      near(options.cooldownSeconds, customCooldown) &&
                      near(options.minConfidence, customConfidence),
                  "config: output encoding and rule");
-    check.expect(!options.violation && !options.violationImage && !options.violationClip,
+    check.expect(!options.violation && !options.violationImage && options.violationClip,
                  "config: violation.enabled, violation.image and violation.clip.enabled");
+    check.expect(near(options.clipMaxStorageGb, customArchiveStorage),
+                 "config: violation.clip.max_storage_gb");
     check.expect(options.fileFormat == VideoFormat::Mp4, "config: output.file_format");
     check.expect(options.outputDir == "/tmp/out" && near(options.clipPreSeconds, customPre) &&
                      near(options.clipPostSeconds, customPost) &&
@@ -637,11 +651,10 @@ void checkConfigOrder(Check& check, const fs::path& root) {
     check.expect(parseInSized(root.string(), {"--archive", "true"}).options.archive,
                  "--archive true turns on what the file left off");
     writeDefaultConfig(root,
-                       R"({"model": "m", "output": {"violation": {"clip": {"enabled": false}}}})");
-    check.expect(!parseInSized(root.string(), {}).options.violationClip,
-                 "clip false from the file");
-    check.expect(parseInSized(root.string(), {"--violation-clip", "true"}).options.violationClip,
-                 "--violation-clip true turns on what the file left off");
+                       R"({"model": "m", "output": {"violation": {"clip": {"enabled": true}}}})");
+    check.expect(parseInSized(root.string(), {}).options.violationClip, "clip true from the file");
+    check.expect(!parseInSized(root.string(), {"--violation-clip", "false"}).options.violationClip,
+                 "--violation-clip false turns off what the file turned on");
     writeDefaultConfig(root, R"({"model": "m", "output": {"violation": {"image": false}}})");
     check.expect(!parseInSized(root.string(), {}).options.violationImage,
                  "image false from the file");
@@ -895,7 +908,7 @@ void checkConfigRefusals(Check& check, const fs::path& root) {
         {R"({"model": "m", "output": {"violation": {"enabled": "false"}}})",
          "text for violation enabled"},
         {R"({"model": "m", "output": {"violation": {"clip": 5}}})", "a number for the clip group"},
-        {R"({"model": "m", "output": {"violation": {"clip": {"pre_seconds": 0,
+        {R"({"model": "m", "output": {"violation": {"clip": {"enabled": true, "pre_seconds": 0,
            "post_seconds": 0}}}})",
          "a clip that is on with no time"},
         {R"({"model": "m", "output": {"violation": {"clip": {"pre_seconds": 61}}}})",

@@ -9,6 +9,7 @@
 
 #include "directory_list.h"
 #include "store_names.h"
+#include "violation_store.h"
 #include "volume.h"
 
 namespace {
@@ -65,6 +66,11 @@ std::optional<std::uint64_t> sizeOfFiles(const fs::path& directory) {
     return bytes;
 }
 
+// Whether `name` is "<HHMMSS>_id<n>_<kind>[_<k>]" under the day directory `day`.
+bool isViolation(const std::string& day, std::string_view name) {
+    return parseTime(day, name).has_value() && validTail(name.substr(timeNameLength));
+}
+
 // Whether `name` is ".<HHMMSS>_id<n>_<kind>[_<k>].tmp" under the day directory `day`.
 bool isTemporaryViolation(const std::string& day, std::string_view name) {
     constexpr std::string_view suffix{".tmp"};
@@ -73,8 +79,7 @@ bool isTemporaryViolation(const std::string& day, std::string_view name) {
         return false;
     }
     const std::string_view inner{name.substr(1, name.size() - 1 - suffix.size())};
-    return parseTime(day, inner).has_value() && inner.size() > timeNameLength &&
-           validTail(inner.substr(timeNameLength));
+    return isViolation(day, inner);
 }
 
 bool isRealDirectory(const fs::directory_entry& entry) {
@@ -98,7 +103,8 @@ std::optional<ViolationRetention> ViolationRetention::create(const RetentionConf
     return std::optional<ViolationRetention>{std::move(retention)};
 }
 
-// Removes the hidden temporary directories that an interrupted run left in the day directories.
+// Removes what an interrupted run left in the day directories: the hidden temporary directories,
+// and the clip link of a violation that was being written.
 void ViolationRetention::sweepTemporaries() {
     std::error_code error;
     for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
@@ -108,9 +114,16 @@ void ViolationRetention::sweepTemporaries() {
         const std::string dayName{day.path().filename().string()};
         std::error_code dayError;
         for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
-            if (!isRealDirectory(item) ||
-                !isTemporaryViolation(dayName, item.path().filename().string()) ||
-                !sizeOfFiles(item.path())) {
+            if (!isRealDirectory(item)) {
+                continue;
+            }
+            const std::string name{item.path().filename().string()};
+            if (isViolation(dayName, name)) {
+                std::error_code ignored;
+                fs::remove(item.path() / clipLinkTempName, ignored);
+                continue;
+            }
+            if (!isTemporaryViolation(dayName, name) || !sizeOfFiles(item.path())) {
                 continue;
             }
             std::error_code removing;
@@ -185,16 +198,6 @@ void ViolationRetention::add(const std::string& directory) {
         return;
     }
     insert(Entry{directory, *time, *bytes});
-}
-
-void ViolationRetention::addBytes(const std::string& directory, std::uint64_t bytes) {
-    const auto found{std::find_if(entries.begin(), entries.end(), [&directory](const Entry& entry) {
-        return entry.directory == directory;
-    })};
-    if (found != entries.end()) {
-        found->bytes += bytes;
-        total += bytes;
-    }
 }
 
 // Removes the files of the oldest violation and its directory, and the day directory when it is

@@ -17,12 +17,5 @@ std::unique_ptr<EvidenceHub> makeEvidenceHub(const EvidenceConfig& config, const
         }
         slots.push_back(std::make_unique<EvidenceSlot>(std::move(original), std::move(marked)));
     }
-    std::optional<ClipRecorder> recorder;
-    if (config.clip) {
-        recorder = ClipRecorder::create(*config.clip, log);
-        if (!recorder) {
-            return nullptr;
-        }
-    }
-    return std::make_unique<EvidenceHub>(std::move(slots), std::move(recorder));
+    return std::make_unique<EvidenceHub>(std::move(slots));
 }

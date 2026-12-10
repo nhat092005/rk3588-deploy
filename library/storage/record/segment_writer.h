@@ -31,6 +31,17 @@ struct SegmentConfig {
     unsigned fileMode{defaultFileMode};
     /** The format of the files: `.h265` as the encoder wrote it (the default), or another. */
     VideoOutput output{rawVideoOutput};
+    /** Also fsync the open file at every key frame, so that a power cut leaves a temporary file
+     * that plays up to about a second before it. */
+    bool syncKeyFrames{false};
+};
+
+/** @brief The segment that is being written. */
+struct OpenSegment {
+    /** The name that the file gets when it is complete. */
+    std::string path;
+    /** Time of its first frame, in seconds. */
+    double startSeconds{0.0};
 };
 
 /** @brief A segment that was completed: its file is final and flushed. */
@@ -87,6 +98,9 @@ public:
     /** @brief Completes the segment that is open, at the end of the stream. */
     void finish();
 
+    /** @brief The segment that is open, or empty when there is none. */
+    std::optional<OpenSegment> openSegment() const;
+
     /** @brief The segments completed since the last call, oldest first. */
     std::vector<ClosedSegment> takeClosed();
 
@@ -104,16 +118,18 @@ public:
 private:
     SegmentWriter(const SegmentConfig& config, Logger logger)
         : root{config.root}, segmentSeconds{config.segmentSeconds}, fileMode{config.fileMode},
-          output{config.output}, log{logger} {}
+          output{config.output}, syncKeyFrames{config.syncKeyFrames}, log{logger} {}
 
     bool open(std::time_t wallNow, const QueuedPacket& first);
     bool close();
+    bool sync();
     void discard();
 
     std::string root;
     double segmentSeconds;
     unsigned fileMode;
     VideoOutput output;
+    bool syncKeyFrames;
     Logger log;
     FileDescriptor file;
     std::unique_ptr<VideoFileWriter> video;

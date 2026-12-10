@@ -22,7 +22,7 @@ The file follows the data: `source` (where the frames come from), `model` and `c
 - Every flag takes a value, `--archive` and `--stream` too (`--archive false`), so a flag can turn off what the file turned on.
 - Groups go three levels deep at most: `output.violation.clip.enabled`. The switch of a group is its `enabled`; `output.violation.image` is a switch itself.
 - `--config` and `--help` have no key. `--help` lists the flags.
-- `min_free_gb`: free space that the disk of the folder keeps. Below it, violation and archive delete their oldest files, the demo file stops growing. 0 turns it off. The defaults (2, 3, 3 GB) put video before evidence.
+- `min_free_gb`: free space that the disk of the folder keeps. Below it, violation and archive delete their oldest files, the demo file stops growing. 0 turns it off. The defaults (2, 3, 3 GB) put video before evidence. The clips delete theirs 1 GB above the floor of the violations.
 
 ## Frame size
 
@@ -63,9 +63,10 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `output.violation.keep_days` | `--keep-days` | 30 | number, 1 to 3650 |
 | `output.violation.min_free_gb` | `--violation-min-free-gb` | 2.0 | number, 0 to 100000 (0: off) |
 | `output.violation.image` | `--violation-image` | `true` | `true` or `false` |
-| `output.violation.clip.enabled` | `--violation-clip` | `true` | `true` or `false` |
-| `output.violation.clip.pre_seconds` | `--violation-clip-pre-seconds` | 5.0 | number, 0 to 60 |
+| `output.violation.clip.enabled` | `--violation-clip` | `false` | `true` or `false`, see Violation clips |
+| `output.violation.clip.pre_seconds` | `--violation-clip-pre-seconds` | 5.0 | number, 0 to 15 (kept in RAM) |
 | `output.violation.clip.post_seconds` | `--violation-clip-post-seconds` | 5.0 | number, 0 to 60 (not both 0 while the clip is on) |
+| `output.violation.clip.max_storage_gb` | `--violation-clip-max-storage-gb` | 3.0 | number, above 0 to 100000, apart from `output.violation.max_storage_gb` |
 | `output.archive.enabled` | `--archive` | `false` | `true` or `false` |
 | `output.archive.output_dir` | `--archive-output-dir` | `/data/archive` | string |
 | `output.archive.segment_seconds` | `--archive-segment-seconds` | 60 | number, above 0 to 3600 |
@@ -111,17 +112,39 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 
 | | Folder of one violation |
 |---|---|
-| all on (default) | `event.json`, `original.jpg`, `marked.jpg`, `clip.h265` (`clip.mp4` with `output.file_format` `mp4`) |
+| default | `event.json`, `original.jpg`, `marked.jpg` |
+| `output.violation.clip.enabled` true | also `clip.json`, which names the video (Violation clips) |
 | `output.violation.image` false | no JPEG, no copy of the frame, no JPEG encoder |
-| `output.violation.clip.enabled` false | no `clip.h265`, no clip ring |
 | both false | `event.json` alone (time, kind, box) |
 | `output.violation.enabled` false | nothing is stored and `output_dir` need not exist. The rule and the boxes in the video go on, so the stream and the archive still show who violates |
 
 `image` and `clip` do nothing while `output.violation.enabled` is false.
 
+## Violation clips
+
+Off by default: the two images prove the violation. `output.violation.clip.enabled` true also keeps the video around it.
+
+```
+/data/violations/2026-12-10/101530_id12_NoHelmet/   event.json, original.jpg, marked.jpg, clip.json
+/data/violations/clips/2026-12-10/101524.mp4        the video
+```
+
+`clip.json` gives the file, from the violation folder of the config, and the place of the violation in it:
+
+```json
+{"file": "clips/2026-12-10/101524.mp4", "offset_seconds": 5.400}
+```
+
+- One recording, from the key frame at or before `pre_seconds` before a violation to the first key frame after `post_seconds` after it. A violation in the meantime makes it longer, so people who violate together share one video. A new file starts every 60 s, and where frames were lost.
+- The recording starts when the violation is reported, not when its images are on the disk, so a disk that stalls for seconds costs no video.
+- The clips have their own thread and their own limit (`max_storage_gb`, the `keep_days` of the violations, and 1 GB more free space than the violations). They cannot slow down or push out a violation.
+- A violation without `clip.json` has no video (a full disk, a run that ended before its frame), counted at the end of the run. A `clip.json` whose file is gone: the limits have removed the video.
+- The files are always fragmented MP4, flushed every second. After a power cut the next start with the clips on gives an unfinished one its name; it plays up to the last second or two.
+- `pre_seconds` waits in RAM, up to 15 s: about 3.8 MB for each second at 20000 kbps, on top of about 45 MB.
+
 ## File format
 
-`output.file_format` chooses how the video files are stored: the clip of a violation, the archive and the demo file (all three, one key). The live stream and the JPEG images are not files of this kind. Same video, same codec (H.265), only the wrapper differs.
+`output.file_format` chooses how the video files are stored: the archive and the demo file (one key for both). A violation clip is always `mp4`; the live stream and the JPEG images are not files of this kind. Same video, same codec (H.265), only the wrapper differs.
 
 | `file_format` | File | What it is | Plays when cut short |
 |---|---|---|---|
@@ -133,10 +156,10 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 - What a power cut loses: the frames since the last key frame that reached the disk, about 1 to 2 s in both formats. An `mp4` holds the frames of the current second in memory until the next key frame (a few MB).
 - The tag is `hvc1`, the one that Apple players expect (playback in QuickTime or Safari was not tried). The size is read from the SPS of the stream.
 - An `mp4` file is about 0.03 % larger than the same `.h265` (measured: 24 373 624 against 24 366 965 bytes in 15 s).
-- Names: `<HHMMSS>.mp4`, `clip.mp4`. A temporary file of the archive is `.<HHMMSS>.mp4.tmp`. The retention of the archive counts and removes `.h265` and `.mp4` files, so the format can change between runs and the folder keeps both.
+- Names: `<HHMMSS>.mp4`. A temporary file of the archive is `.<HHMMSS>.mp4.tmp`. The retention of the archive counts and removes `.h265` and `.mp4` files, so the format can change between runs and the folder keeps both.
 - Join the segments of an archive (tried on the board with three segments: 300 frames in, 300 out): `for f in <day>/*.mp4; do echo "file '$f'"; done > list.txt; ffmpeg -f concat -safe 0 -i list.txt -c copy day.mp4`. For `h265`: `cat <day>/*.h265 > day.h265`.
 - The value is checked when the app starts: any other (`MP4`, `mkv`, empty) stops it with exit code 2 and names the key.
-- Writing `mp4` costs no time in the writer thread (measured before the fixed frame size, with an archive at 1080 and a run file at 720, 900 frames: encode 5.6 ms for `mp4` and 5.7 ms for `h265`, no frame dropped, no gap). The muxing of a clip was checked for correctness, not timed.
+- Writing `mp4` costs no time in the writer thread (measured before the fixed frame size, with an archive at 1080 and a run file at 720, 900 frames: encode 5.6 ms for `mp4` and 5.7 ms for `h265`, no frame dropped, no gap).
 
 ## Encoding
 

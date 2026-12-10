@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -205,6 +207,52 @@ void checkClose(Check& check) {
     check.expect(queue->popFor(out, longWait) == PopResult::Closed, "then the queue says closed");
 }
 
+// Whether the oldest packet of the queue is the key frame of this time.
+bool startsAt(const PacketQueue& queue, double seconds) {
+    const std::optional<PacketHead> head{queue.peek()};
+    return head && head->keyFrame && head->seconds == seconds;
+}
+
+// peek() leaves the packet in, dropBefore() keeps what a decoder needs from a time on.
+void checkDropBefore(Check& check) {
+    const std::unique_ptr<PacketQueue> queue{makeQueue()};
+    QueuedPacket out{makeOut()};
+    check.expect(!queue->peek() && !queue->newestSeconds(), "an empty queue has no head");
+    queue->dropBefore(1.0);
+    // Key frames at 0.0, 2.0 and 4.0, a frame in between, 130 bytes each: several rounds, so that
+    // the packets straddle the end of the ring.
+    constexpr int keyEvery{2};
+    constexpr int packets{5};
+    constexpr int rounds{6};
+    constexpr double secondKey{2.0};
+    constexpr double afterSecondKey{3.5};
+    for (int round{0}; round < rounds; ++round) {
+        for (int number{0}; number < packets; ++number) {
+            const auto value{static_cast<std::uint8_t>(number)};
+            check.expect(pushPacket(*queue, oddPacket, value, number % keyEvery == 0, number),
+                         "dropBefore: pushed, the dropped packets gave their room back");
+        }
+        check.expect(queue->newestSeconds() == packets - 1, "the newest time");
+        queue->dropBefore(-1.0);
+        check.expect(startsAt(*queue, 0.0), "no key frame that early: nothing is dropped");
+        queue->dropBefore(1.0);
+        check.expect(startsAt(*queue, 0.0), "0.0 is the newest key frame before 1.0");
+        queue->dropBefore(afterSecondKey);
+        check.expect(startsAt(*queue, secondKey), "2.0 is the newest key frame before 3.5");
+        queue->dropBefore(secondKey);
+        check.expect(startsAt(*queue, secondKey), "a key frame at the time itself stays");
+        bool intact{true};
+        for (std::uint8_t number{2}; number < packets; ++number) {
+            intact = intact && queue->popFor(out, shortWait) == PopResult::Packet &&
+                     isFilled(out, Fill{oddPacket, number}) && out.seconds == number;
+        }
+        check.expect(intact && !queue->peek(), "the packets that stay are whole");
+        check.expect(queue->newestSeconds() == packets - 1, "the newest time outlives its packet");
+    }
+    check.expect(queue->droppedCount() == 0 && queue->overflowCount() == 0,
+                 "dropBefore is not an overflow");
+}
+
 // A producer at full speed and a consumer that pauses: whatever the queue kept arrives in order,
 // intact, and what it did not keep is counted.
 void checkThreads(Check& check) {
@@ -251,6 +299,7 @@ int main() {
     checkKeyFrameThatDoesNotFit(check);
     checkLimits(check);
     checkClose(check);
+    checkDropBefore(check);
     checkThreads(check);
     if (check.ok()) {
         log.info("PASS");
