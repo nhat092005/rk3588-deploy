@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "byte_tracker.h"
+#include "incident_link.h"
 #include "logger.h"
 #include "part_state.h"
 #include "postprocess.h"
@@ -42,6 +43,10 @@ struct ViolationConfig {
     double gapSeconds{defaultGapSeconds};
     /** Not negative; 0 reports every violation. */
     double cooldownSeconds{defaultCooldownSeconds};
+    /** When a new track is taken for a reported person (IncidentLink): seconds lost at most, not
+     *  negative (0: never), and IoU of its box and the last one at least, above 0 to 1. */
+    double linkSeconds{defaultLinkSeconds};
+    double linkOverlap{defaultLinkOverlap};
     /** Persons beyond it in a frame, and violations beyond it at once, are ignored. */
     std::size_t capacity{defaultRuleCapacity};
 };
@@ -64,6 +69,9 @@ struct ViolationEvent {
     float bottom{0.0F};
     /** true when this is the same violation sent again (ViolationRule::resend), not a new one. */
     bool resent{false};
+    /** The incident (IncidentLink): the reports of one person, less than cooldownSeconds apart,
+     *  carry the same number, also when the track was broken in between. From 1 up. */
+    int incident{0};
 };
 
 /**
@@ -94,8 +102,8 @@ public:
     /**
      * @brief Checks the configuration and allocates the storage.
      * @param config Classes, times and capacity. The three classes differ and are not negative,
-     *        holdSeconds is above 0, gapSeconds and cooldownSeconds are not negative, the
-     *        capacity is above 0.
+     *        holdSeconds is above 0, gapSeconds, cooldownSeconds and linkSeconds are not
+     *        negative, linkOverlap is above 0 and at most 1, the capacity is above 0.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The rule, or empty when the configuration is invalid, which is logged.
      */
@@ -170,6 +178,8 @@ private:
         bool reported{false};
         // Asked by resend(): report again at the next frame with a violating part.
         bool resendAsked{false};
+        // The incident of the report, 0 before it.
+        int incident{0};
     };
     // The last report of a track, kept for cooldownSeconds.
     struct LastReport {
@@ -192,6 +202,7 @@ private:
     std::vector<Episode> episodes;
     std::vector<ViolationEvent> events;
     std::vector<LastReport> lastReports;
+    IncidentLink incidents;
     std::size_t overflow{0};
     std::size_t unsent{0};
 };

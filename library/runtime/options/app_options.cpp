@@ -165,6 +165,25 @@ bool setCooldownSeconds(AppOptions& options, const char* text) {
     return true;
 }
 
+bool setLinkSeconds(AppOptions& options, const char* text) {
+    double value{0.0};
+    if (!parseReal(text, 0.0, maxLinkSeconds, value)) {
+        return false;
+    }
+    options.linkSeconds = value;
+    return true;
+}
+
+// The overlap must be above 0: the lower bound is the smallest positive double.
+bool setLinkOverlap(AppOptions& options, const char* text) {
+    double value{0.0};
+    if (!parseReal(text, std::nextafter(0.0, 1.0), 1.0, value)) {
+        return false;
+    }
+    options.linkOverlap = value;
+    return true;
+}
+
 bool setMinConfidence(AppOptions& options, const char* text) {
     double value{0.0};
     if (!parseReal(text, 0.0, 1.0, value)) {
@@ -372,7 +391,7 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 38> flags{{
+constexpr std::array<Flag, 40> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
     {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
@@ -403,6 +422,12 @@ constexpr std::array<Flag, 38> flags{{
     {"--cooldown-seconds", setCooldownSeconds,
      "seconds after a report in which the same person is not reported again (0: off)",
      JsonKind::Number, "rule.cooldown_seconds"},
+    {"--link-seconds", setLinkSeconds,
+     "seconds a reported person is lost at most when a new track is taken for it, 0 to 60 (0: off)",
+     JsonKind::Number, "rule.link_seconds"},
+    {"--link-overlap", setLinkOverlap,
+     "and how much its box overlaps the last one of the person at least (IoU), above 0 to 1",
+     JsonKind::Number, "rule.link_overlap"},
     {"--min-confidence", setMinConfidence, "lowest confidence of a head or body box, 0 to 1",
      JsonKind::Number, "rule.min_confidence"},
     {"--video-kbps", setVideoKbps, "video bitrate in kilobits per second", JsonKind::Number,

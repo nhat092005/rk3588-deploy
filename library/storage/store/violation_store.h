@@ -60,6 +60,9 @@ struct ViolationRecord {
     StoredBytes original;
     /** The frame with the boxes drawn, a JPEG. Empty (size 0) when there is none. */
     StoredBytes marked;
+    /** The directory of the first report of the incident, `<YYYY-MM-DD>/<name>` below the
+     *  root, when this one is a later report of it. Empty for a first report. */
+    std::string repeatOf;
 };
 
 /**

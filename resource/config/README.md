@@ -53,6 +53,8 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | `rule.hold_seconds` | `--hold-seconds` | 1.0 | number, above 0 to 86400 |
 | `rule.gap_seconds` | `--gap-seconds` | 0.5 | number, 0 to 86400 |
 | `rule.cooldown_seconds` | `--cooldown-seconds` | 60.0 | number, 0 to 86400 (0: off), seconds after a report in which the same person (track) is not reported again |
+| `rule.link_seconds` | `--link-seconds` | 2.0 | number, 0 to 60 (0: off), see Repeat reports |
+| `rule.link_overlap` | `--link-overlap` | 0.4 | number, above 0 to 1 (IoU), see Repeat reports |
 | `rule.min_confidence` | `--min-confidence` | 0.25 | number, 0 to 1, lowest confidence of a head or body box (seen and drawn) |
 | `output.video_kbps` | `--video-kbps` | 20000 | number, 1 to 200000 |
 | `output.jpeg_quality` | `--jpeg-quality` | 90 | number, 1 to 99 |
@@ -115,10 +117,23 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | default | `event.json`, `original.jpg`, `marked.jpg` |
 | `output.violation.clip.enabled` true | also `clip.json`, which names the video (Violation clips) |
 | `output.violation.image` false | no JPEG, no copy of the frame, no JPEG encoder |
-| both false | `event.json` alone (time, kind, box) |
+| both false | `event.json` alone (time, kind, box, `repeat_of`) |
 | `output.violation.enabled` false | nothing is stored and `output_dir` need not exist. The rule and the boxes in the video go on, so the stream and the archive still show who violates |
 
 `image` and `clip` do nothing while `output.violation.enabled` is false.
+
+## Repeat reports
+
+The tracker can lose a person and find it again as a new track, which is then reported again. Such a report is kept whole, and its `event.json` names the first one:
+
+```json
+"repeat_of": "2026-12-10/101530_id12_NoHelmet"
+```
+
+- `null`: a first report. The number of incidents is the number of reports with `null`; the first report and all that name it are one incident.
+- A new track is taken for a reported person when that person is not in the frame, was lost at most `rule.link_seconds` before, and the new box overlaps the last one of the person by at least `rule.link_overlap` (IoU: the shared area over the area of both). It is a guess from the place and the time, so a moving camera or a crowd can put two people in one incident: look at every report of it.
+- A report joins the incident when the last report of the person is less than `rule.cooldown_seconds` old. With 0 every report is a first one.
+- The limits can remove the first report before the ones that name it.
 
 ## Violation clips
 

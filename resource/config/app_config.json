@@ -26,6 +26,8 @@
     "hold_seconds": 1.0,
     "gap_seconds": 0.5,
     "cooldown_seconds": 60.0,
+    "link_seconds": 2.0,
+    "link_overlap": 0.4,
     "min_confidence": 0.25
   },
   "output": {

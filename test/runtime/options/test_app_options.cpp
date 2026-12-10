@@ -32,6 +32,8 @@ constexpr int customQuality{75};
 constexpr double customHold{2.5};
 constexpr double customGap{0.25};
 constexpr double customCooldown{30.0};
+constexpr double customLinkSeconds{3.5};
+constexpr double customLinkOverlap{0.5};
 constexpr float customConfidence{0.4F};
 constexpr std::int64_t customFrames{300};
 constexpr double customLogEvery{5.0};
@@ -127,6 +129,9 @@ void checkDefaults(Check& check) {
     check.expect(near(options.holdSeconds, defaultHoldSeconds), "default hold");
     check.expect(near(options.gapSeconds, defaultGapSeconds), "default gap");
     check.expect(near(options.cooldownSeconds, defaultCooldownSeconds), "default cooldown");
+    check.expect(near(options.linkSeconds, defaultLinkSeconds) &&
+                     near(options.linkOverlap, defaultLinkOverlap),
+                 "default link");
     check.expect(options.minConfidence > defaultPartConfidence - confidenceTolerance &&
                      options.minConfidence < defaultPartConfidence + confidenceTolerance,
                  "default confidence");
@@ -245,6 +250,10 @@ void checkEveryFlag(Check& check) {
                                     "0.25",
                                     "--cooldown-seconds",
                                     "30",
+                                    "--link-seconds",
+                                    "3.5",
+                                    "--link-overlap",
+                                    "0.5",
                                     "--min-confidence",
                                     "0.4",
                                     "--violation-clip-pre-seconds",
@@ -300,6 +309,9 @@ void checkEveryFlag(Check& check) {
     check.expect(near(options.holdSeconds, customHold), "--hold-seconds");
     check.expect(near(options.gapSeconds, customGap), "--gap-seconds");
     check.expect(near(options.cooldownSeconds, customCooldown), "--cooldown-seconds");
+    check.expect(near(options.linkSeconds, customLinkSeconds) &&
+                     near(options.linkOverlap, customLinkOverlap),
+                 "--link-seconds and --link-overlap");
     check.expect(options.minConfidence > customConfidence - confidenceTolerance &&
                      options.minConfidence < customConfidence + confidenceTolerance,
                  "--min-confidence");
@@ -364,6 +376,12 @@ std::vector<Case> cases() {
         {{"--model", "m", "--gap-seconds", "0"}, run, "gap 0"},
         {{"--model", "m", "--cooldown-seconds", "-1"}, invalid, "negative cooldown"},
         {{"--model", "m", "--cooldown-seconds", "0"}, run, "cooldown 0"},
+        {{"--model", "m", "--link-seconds", "0"}, run, "link seconds 0"},
+        {{"--model", "m", "--link-seconds", "-1"}, invalid, "negative link seconds"},
+        {{"--model", "m", "--link-seconds", "61"}, invalid, "link seconds above the limit"},
+        {{"--model", "m", "--link-overlap", "1"}, run, "link overlap at the limit"},
+        {{"--model", "m", "--link-overlap", "0"}, invalid, "link overlap 0"},
+        {{"--model", "m", "--link-overlap", "1.1"}, invalid, "link overlap above the limit"},
         {{"--model", "m", "--min-confidence", "1.5"}, invalid, "confidence above 1"},
         {{"--model", "m", "--min-confidence", "-0.1"}, invalid, "negative confidence"},
         {{"--model", "m", "--min-confidence", "0"}, run, "confidence 0"},
@@ -524,7 +542,8 @@ constexpr const char* everyKeyConfig{R"({
     "demo": {"path": "/videos", "output_dir": "/tmp/demo", "min_free_gb": 0.5}
   },
   "model": "/models/a.rknn",
-  "rule": {"hold_seconds": 2.5, "gap_seconds": 0.25, "cooldown_seconds": 30, "min_confidence": 0.4},
+  "rule": {"hold_seconds": 2.5, "gap_seconds": 0.25, "cooldown_seconds": 30,
+           "link_seconds": 3.5, "link_overlap": 0.5, "min_confidence": 0.4},
   "output": {
     "video_kbps": 8000,
     "jpeg_quality": 75,
@@ -573,6 +592,8 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
     check.expect(options.videoKbps == customKbps && options.jpegQuality == customQuality &&
                      near(options.holdSeconds, customHold) && near(options.gapSeconds, customGap) &&
                      near(options.cooldownSeconds, customCooldown) &&
+                     near(options.linkSeconds, customLinkSeconds) &&
+                     near(options.linkOverlap, customLinkOverlap) &&
                      near(options.minConfidence, customConfidence),
                  "config: output encoding and rule");
     check.expect(!options.violation && !options.violationImage && options.violationClip,

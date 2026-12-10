@@ -33,7 +33,7 @@
 |---|---|
 | `postproc` | YOLO output to detections |
 | `tracker` | BoT-SORT without ReID and camera motion compensation (ByteTrack association, XYWH Kalman filter), port of Ultralytics (AGPL-3.0) with lapjv of lap (BSD-2-Clause) |
-| `rule` | `ClassMap` (class roles), `PartState` (head and body of each tracked Person, steadied over time), violation: a NoHelmet or NoVest part shown on a Person for a hold time |
+| `rule` | `ClassMap` (class roles), `PartState` (head and body of each tracked Person, steadied over time), violation: a NoHelmet or NoVest part shown on a Person for a hold time; `IncidentLink`: which reports are of one person whose track broke |
 
 ## `storage`: what goes to disk, within limits
 

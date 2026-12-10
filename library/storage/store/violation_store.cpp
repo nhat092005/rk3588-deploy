@@ -138,6 +138,8 @@ std::optional<std::string> eventJson(const ViolationRecord& record) {
                                                         : std::string{"null"}};
     const std::string marked{record.marked.size > 0 ? std::string{"\""} + markedName + "\""
                                                     : std::string{"null"}};
+    const std::string repeatOf{record.repeatOf.empty() ? std::string{"null"}
+                                                       : "\"" + record.repeatOf + "\""};
     const int length{std::snprintf(
         text.data(), text.size(),
         "{\n"
@@ -147,13 +149,14 @@ std::optional<std::string> eventJson(const ViolationRecord& record) {
         "  \"time\": \"%s\",\n"
         "  \"start_seconds\": %s,\n"
         "  \"reported_seconds\": %s,\n"
+        "  \"repeat_of\": %s,\n"
         "  \"image\": {\"width\": %d, \"height\": %d},\n"
         "  \"person_box\": {\"left\": %s, \"top\": %s, \"right\": %s, \"bottom\": %s},\n"
         "  \"files\": {\"original\": %s, \"marked\": %s}\n"
         "}\n",
         event.trackId, event.noHelmet ? "true" : "false", event.noVest ? "true" : "false",
         wall.c_str(), jsonNumber(event.startSeconds, secondsDecimals).c_str(),
-        jsonNumber(event.nowSeconds, secondsDecimals).c_str(), record.imageWidth,
+        jsonNumber(event.nowSeconds, secondsDecimals).c_str(), repeatOf.c_str(), record.imageWidth,
         record.imageHeight, jsonNumber(event.left, pixelDecimals).c_str(),
         jsonNumber(event.top, pixelDecimals).c_str(),
         jsonNumber(event.right, pixelDecimals).c_str(),
