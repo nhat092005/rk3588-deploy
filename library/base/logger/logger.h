@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 
 /**
@@ -123,9 +124,9 @@ private:
 };
 
 /**
- * @brief Writes lines of one tag up to one level. It has no shared state: every user owns its
- *        Logger and passes it on. Error and Warn go to stderr, the other levels to stdout, one
- *        write() per line.
+ * @brief Writes lines of one tag up to one level. Every user owns its Logger and passes it on.
+ *        Error and Warn go to stderr, the other levels to stdout, one write() per line: from the
+ *        calling thread, or from the thread of a LogWriterThread while one exists.
  * @code
  *   const Logger log{"CAMERA", LogLevel::Debug};
  *   log.info("resolution ", width, "x", height);
@@ -204,6 +205,44 @@ private:
 
     std::string_view tag;
     LogLevel level;
+};
+
+/**
+ * @brief While it exists, every Logger puts its finished lines on a queue and returns; one thread
+ *        writes them in order. A write() that waits (the output is a file on a busy disk, a full
+ *        pipe, a slow terminal) then never holds up the thread that logs. When the queue is full
+ *        the new line is dropped; the next line written is preceded by a Warn line "N log lines
+ *        dropped". Without one, lines are written by the thread that logs.
+ *
+ *        The queue has no lock, so a thread that logs never waits for this one, which runs at a
+ *        lower priority (nice 10) and blocks every signal.
+ *
+ *        One at a time, created by one thread: a second one, while the first exists, does
+ *        nothing. Lines still queued when the process is killed are lost. The destructor waits
+ *        until the queue is written, so it waits as long as the output is blocked; a line that
+ *        another thread logs meanwhile is written at once, before the lines still queued.
+ */
+class LogWriterThread {
+public:
+    /** @brief Lines the queue holds. */
+    static constexpr std::size_t queueLines{256};
+
+    /**
+     * @brief Starts the thread.
+     * @param log Where a second LogWriterThread is reported.
+     */
+    explicit LogWriterThread(const Logger& log);
+
+    /** @brief Writes the queued lines, then stops the thread. */
+    ~LogWriterThread();
+
+    LogWriterThread(const LogWriterThread&) = delete;
+    LogWriterThread& operator=(const LogWriterThread&) = delete;
+    LogWriterThread(LogWriterThread&&) = delete;
+    LogWriterThread& operator=(LogWriterThread&&) = delete;
+
+private:
+    std::thread worker;
 };
 
 #endif

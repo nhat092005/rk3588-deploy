@@ -104,6 +104,9 @@ int main(int argc, char** argv) {
     if (!stop) {
         return EXIT_FAILURE;
     }
+    // From here a log line never waits for the output (a file on the disk that a clip fsync keeps
+    // busy, a full pipe): the camera, NPU and writer threads log. Written out on every return.
+    const LogWriterThread logWriter{runLog};
     if (parsed.options.inputSource == InputSource::Demo) {
         return runVideos(parsed.options, *stop, runLog);
     }
