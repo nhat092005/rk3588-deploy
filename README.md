@@ -85,6 +85,19 @@ ffplay -fflags nobuffer -flags low_delay -rtsp_transport tcp rtsp://<board>:8554
 - A viewer that joins sees the picture at the next key frame, at most 1 second.
 - Only the board may publish, anyone on the network may watch (`sh/stream/mediamtx.yml`, no password).
 
+## Placing the camera
+
+The evidence has to show the violation, not who the person is. How much of a person a viewer can make out depends on the pixels per metre where the person stands, which is 2304 (the width of the frame) over the width of the scene there, in metres:
+
+| A viewer can | Pixels per metre (IEC 62676-4:2025) | Scene at most this wide |
+|---|---|---|
+| Tell a person from a vehicle or an animal (discern) | 80 | 28.8 m |
+| See the type of person, the gait and the behaviour (characterise) | 250 | 9.2 m |
+| Confirm a known person (validate) | 500 | 4.6 m |
+
+- Measure the width of the scene at the farthest place where violations matter.
+- The levels are for a person who looks at the image. They are not limits of the detector, and no violation is dropped for its size.
+
 ## Demo from videos
 
 Runs the real pipeline on `.mp4` files instead of the camera.
@@ -125,7 +138,7 @@ Two outputs save the finished H.265 video at the frame size: the archive of the 
 - `<HHMMSS>` is the start time. Runs of the same day share the folder. A name taken in the same second gets `_2`.
 - The folder must exist and be writable. For the demo, a bad folder or a volume already below `min_free_gb` stops the app with exit code 1 before the video opens.
 - Play a file with `ffplay`. Join segments: `cat <day>/*.h265 > day.h265`.
-- `--file-format` takes `h265` (default, the encoder's bytes) or `mp4` (fragmented MP4: the file is `.mp4`, has the time of every frame, and still plays after a power cut). It applies to the archive, the demo file and the clip of a violation. Details in `resource/config/README.md`.
+- `--file-format` takes `h265` (default, the encoder's bytes) or `mp4` (fragmented MP4: the file is `.mp4`, has the time of every frame, and still plays after a power cut). It applies to the archive and the demo file; the clips of the violations are always `mp4`. Details in `resource/config/README.md`.
 - Smaller files: a lower `--video-kbps`, or a smaller frame size (`resource/config/README.md`, Frame size).
 - 20 Mbit/s is about 9 GB an hour. `/data` on the board is the 29 GB system card, so for a long run mount a bigger disk and set the output folder there.
 
@@ -133,7 +146,7 @@ Two outputs save the finished H.265 video at the frame size: the archive of the 
 
 ```
 camera -> preprocess (RGA) -> NPU -> tracker -> parts -> rule -> draw -> H.265
-                                                           \-> JPEG + clip (violation)
+                                                           \-> JPEG, clip (violation)
 ```
 
 One chain, logged at start: `sensor 4224x3136 -> crop 4160x3120+32+8 -> camera 2304x1728 -> NPU 768x576 (x3.00)`.
@@ -158,13 +171,14 @@ A full queue drops the frame and counts it. It never blocks the producer.
 |---|---|
 | camera | V4L2 dequeue, RGA preprocess (scale and rotate in NV12 to the model size, then NV12 to RGB) |
 | NPU | Inference, decode, tracker, parts, rule |
-| writer | Upright copy, outlines, labels, H.265, clip ring |
-| evidence | 2 JPEGs, `event.json`, the clip (`clip.h265` or `clip.mp4`), retention. Not started with `--violation false` |
+| writer | Upright copy, outlines, labels, H.265 |
+| evidence | 2 JPEGs; a second thread on the same core writes them, `event.json` and the retention, so a disk that stalls for seconds does not hold up the images (up to 64 frames wait in RAM, about 1.4 MB each). Not started with `--violation false` |
+| clip | The video around the violations, only with `--violation-clip true`. Never slows the evidence thread (`resource/config/README.md`, Violation clips) |
 | archive | Segment files, only with `--archive true` |
 | demo video | The file of a demo video, only with `--source demo` |
 | stream | Packets to `ffmpeg`, only with `--stream true` |
 
-Camera, NPU, writer and evidence each have their own big core. The archive (core 3), the stream (core 2) and the demo video (core 1) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
+Camera, NPU, writer and evidence each have their own big core. The archive and the clips (core 3), the stream (core 2) and the demo video (core 1) threads use small cores. Why: `tmp/01_research/2026-11-18_thread-layout-stage7b.md`.
 
 ## Probes
 
@@ -208,7 +222,7 @@ Cross-compile only. Run on the board with the frequencies locked (`sh/env/lock_f
 | `check/check_preprocess.py` | RGA preprocess of `probe_preprocess` vs numpy (convert, rotate, `cv2.resize`) |
 | `check/check_bench_preprocess.py` | `bench_preprocess --dump` files vs numpy (convert, rotate, `cv2.resize`): difference and channel order per method |
 | `check/check_jpeg.py` | JPEG vs its NV12 source |
-| `check/check_output.py` | Files of one violation: 2 JPEGs, clip |
+| `check/check_output.py` | Files of one violation: 2 JPEGs, the clip that its `clip.json` names |
 | `check/check_recordings.py` | Decode every segment, count frames |
 | `plot/plot_bench_preprocess.py` | Figures and tables of `bench_preprocess` from its JSON (needs matplotlib: `make sync` in the meta-repo, run with its `.venv`) |
 | `plot/plot_bench_draw.py` | Figures 1 to 4 and `tables.md`, `captions.md` of `bench_draw` from `--boxes` and `--source` JSON (latency p50 and CPU ms per frame against the box count and the frame size); the look of the preprocess figures |

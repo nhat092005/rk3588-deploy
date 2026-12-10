@@ -33,7 +33,7 @@ std::string formatTime(std::time_t wallTime, const char* format) {
 }
 
 bool exists(const std::string& path) noexcept {
-    struct stat info {};
+    struct stat info{};
     return ::stat(path.c_str(), &info) == 0;
 }
 
@@ -48,7 +48,7 @@ void syncDirectory(const std::string& path, const Logger& log) noexcept {
 
 std::optional<SegmentWriter> SegmentWriter::create(const SegmentConfig& config, const Logger& log) {
     const std::string root{config.root};
-    struct stat info {};
+    struct stat info{};
     if (config.segmentSeconds <= 0.0) {
         log.error("segment length must be above 0");
         return std::nullopt;
@@ -158,6 +158,15 @@ bool SegmentWriter::close() {
     return true;
 }
 
+// Pushes what was written to the disk. false when the disk refuses.
+bool SegmentWriter::sync() {
+    if (!video->flush() || ::fsync(file.get()) != 0) {
+        log.error("flushing ", tempPath, ": ", lastError());
+        return false;
+    }
+    return true;
+}
+
 // Throws away the open file after a failure.
 void SegmentWriter::discard() {
     video.reset();
@@ -169,7 +178,8 @@ void SegmentWriter::discard() {
 }
 
 bool SegmentWriter::consume(const QueuedPacket& packet, std::time_t wallNow, bool allowNew) {
-    if (startsSegment(packet)) {
+    const bool starts{startsSegment(packet)};
+    if (starts) {
         const bool completed{close()};
         if (!allowNew) {
             ++skipped;
@@ -188,11 +198,23 @@ bool SegmentWriter::consume(const QueuedPacket& packet, std::time_t wallNow, boo
         return false;
     }
     written += packet.bytes.size();
+    // The key frame ends the group of frames before it, which is then whole on the disk.
+    if (syncKeyFrames && packet.keyFrame && !starts && !sync()) {
+        discard();
+        return false;
+    }
     return true;
 }
 
 void SegmentWriter::finish() {
     (void)close();
+}
+
+std::optional<OpenSegment> SegmentWriter::openSegment() const {
+    if (!file.valid()) {
+        return std::nullopt;
+    }
+    return OpenSegment{finalPath, segmentStart};
 }
 
 std::vector<ClosedSegment> SegmentWriter::takeClosed() {

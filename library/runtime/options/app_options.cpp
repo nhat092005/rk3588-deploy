@@ -212,7 +212,7 @@ bool setFileFormat(AppOptions& options, const char* text) {
 
 bool setClipPreSeconds(AppOptions& options, const char* text) {
     double value{0.0};
-    if (!parseReal(text, 0.0, maxClipSeconds, value)) {
+    if (!parseReal(text, 0.0, maxClipPreSeconds, value)) {
         return false;
     }
     options.clipPreSeconds = value;
@@ -221,10 +221,19 @@ bool setClipPreSeconds(AppOptions& options, const char* text) {
 
 bool setClipPostSeconds(AppOptions& options, const char* text) {
     double value{0.0};
-    if (!parseReal(text, 0.0, maxClipSeconds, value)) {
+    if (!parseReal(text, 0.0, maxClipPostSeconds, value)) {
         return false;
     }
     options.clipPostSeconds = value;
+    return true;
+}
+
+bool setClipMaxStorageGb(AppOptions& options, const char* text) {
+    double value{0.0};
+    if (!parseReal(text, std::nextafter(0.0, 1.0), maxStorageGbLimit, value)) {
+        return false;
+    }
+    options.clipMaxStorageGb = value;
     return true;
 }
 
@@ -363,7 +372,7 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 37> flags{{
+constexpr std::array<Flag, 38> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
     {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
@@ -401,7 +410,7 @@ constexpr std::array<Flag, 37> flags{{
     {"--jpeg-quality", setJpegQuality, "JPEG quality factor, 1 to 99", JsonKind::Number,
      "output.jpeg_quality"},
     {"--file-format", setFileFormat,
-     "how the video files (clip, archive, demo) are stored: h265 (the encoder's bytes) or mp4 "
+     "how the archive and the demo video are stored: h265 (the encoder's bytes) or mp4 "
      "(fragmented MP4)",
      JsonKind::String, "output.file_format"},
     {"--violation", setViolation, "save the violations as files, true or false", JsonKind::Boolean,
@@ -420,11 +429,14 @@ constexpr std::array<Flag, 37> flags{{
     {"--violation-clip", setViolationClip, "save the video clip of a violation, true or false",
      JsonKind::Boolean, "output.violation.clip.enabled"},
     {"--violation-clip-pre-seconds", setClipPreSeconds,
-     "seconds of video kept before a violation, 0 to 60", JsonKind::Number,
+     "seconds of video kept before a violation, 0 to 15", JsonKind::Number,
      "output.violation.clip.pre_seconds"},
     {"--violation-clip-post-seconds", setClipPostSeconds,
      "seconds of video after a violation, 0 to 60", JsonKind::Number,
      "output.violation.clip.post_seconds"},
+    {"--violation-clip-max-storage-gb", setClipMaxStorageGb,
+     "most gigabytes the clips of the violations may use", JsonKind::Number,
+     "output.violation.clip.max_storage_gb"},
     {"--archive", setArchive, "archive the video in segment files, true or false",
      JsonKind::Boolean, "output.archive.enabled"},
     {"--archive-output-dir", setArchiveOutputDir, "folder of the archive", JsonKind::String,
@@ -771,4 +783,8 @@ std::string demoViolationDir(std::string_view demoOutputDir) {
     }
     folder += "violations";
     return folder;
+}
+
+double clipMinFreeGb(const AppOptions& options) {
+    return options.minFreeGb > 0.0 ? options.minFreeGb + clipFloorMarginGb : 0.0;
 }

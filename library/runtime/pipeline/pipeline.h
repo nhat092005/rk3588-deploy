@@ -14,7 +14,8 @@ struct PipelineState;
 
 /**
  * @brief Camera, RGA preprocess, NPU, postprocess, tracker, violation rule, and the output branch
- *        (upright copy, boxes and labels, H.265 video, clips, JPEG evidence), on four threads.
+ *        (upright copy, boxes and labels, H.265 video, JPEG evidence), on four threads, plus one
+ *        for each thing that the video is written to (archive, demo video, stream, clips).
  *        Move-only.
  *
  * - Camera thread (the caller of run(), CPU 6): takes a camera frame, the RGA scales it into
@@ -22,10 +23,9 @@ struct PipelineState;
  * - NPU thread (CPU 5): runs the model, decodes, tracks the Person boxes, applies the violation
  *   rule.
  * - Writer thread (CPU 4): copies the camera frame upright with the RGA, gives the camera buffer
- *   back, draws the boxes and labels, encodes the video, keeps the packets in a ring and cuts the
- *   clip of a violation.
- * - Evidence thread (CPU 7): encodes the JPEGs of a violation and writes them, with its clip, to
- *   the output folder.
+ *   back, draws the boxes and labels, encodes the video.
+ * - Evidence thread (CPU 7): encodes the JPEGs of a violation and writes them to the output
+ *   folder.
  *
  * A thread never waits for the one after it: when the next stage is busy the frame is dropped
  * for that stage (and counted), and the camera buffer goes back. The design is measured in

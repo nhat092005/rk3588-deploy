@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "class_map.h"
+#include "clip_writer.h"
 #include "jpeg_encoder.h"
 #include "logger.h"
 #include "recording_retention.h"
@@ -25,8 +26,13 @@ constexpr double defaultLogEverySeconds{10.0};
 /** @brief Seconds of video kept before and recorded after a violation. */
 constexpr double defaultClipPreSeconds{5.0};
 constexpr double defaultClipPostSeconds{5.0};
-/** @brief Longest clip time accepted on either side, in seconds. */
-constexpr double maxClipSeconds{60.0};
+/** @brief Longest clip times accepted, in seconds. The time before a violation waits in RAM (about
+ *         3.8 MB for each second at 20000 kbps). */
+constexpr double maxClipPreSeconds{15.0};
+constexpr double maxClipPostSeconds{60.0};
+/** @brief Free space that the volume keeps from the clips on top of what it keeps from the
+ *         violations, so that a clip goes before a violation does. */
+constexpr double clipFloorMarginGb{1.0};
 /** @brief Longest segment accepted, in seconds. */
 constexpr double maxSegmentSeconds{3600.0};
 /** @brief Largest storage limit and age accepted. */
@@ -85,17 +91,18 @@ struct AppOptions {
     /** Violations as files, on unless --violation false is given. Off: the rule and the boxes in
      *  the video go on, nothing is stored and the folder need not exist. */
     bool violation{true};
-    /** What a stored violation holds: the two JPEG images and the video clip. Both off leaves
-     *  only event.json. They do nothing while `violation` is off. */
+    /** What a stored violation holds: the two JPEG images and the video clip (off unless
+     *  --violation-clip true is given). Both off leaves only event.json. They do nothing while
+     *  `violation` is off. */
     bool violationImage{true};
-    bool violationClip{true};
+    bool violationClip{false};
     /** Folder of the violation files of the camera. */
     std::string_view outputDir{defaultViolationRoot};
     /** Video bitrate in kilobits per second and JPEG quality factor. */
     int videoKbps{defaultVideoKbps};
     int jpegQuality{defaultJpegQuality};
-    /** How the video files (the clip of a violation, the archive and the demo video) are stored:
-     * raw H.265 or fragmented MP4. */
+    /** How the archive and the demo video are stored: raw H.265 or fragmented MP4. A clip is always
+     *  an MP4. */
     VideoFormat fileFormat{VideoFormat::H265};
     /** The classes of the model by index and the roles of Person, NoHelmet and NoVest. The config
      *  file gives them as `classes`; without it these are the 6 classes of the project. The class
@@ -113,6 +120,8 @@ struct AppOptions {
      *  clip is on. */
     double clipPreSeconds{defaultClipPreSeconds};
     double clipPostSeconds{defaultClipPostSeconds};
+    /** The clips may use this many gigabytes, apart from maxStorageGb. The oldest go first. */
+    double clipMaxStorageGb{defaultClipMaxStorageGb};
     /** The folder of the violations may use this many gigabytes (10^9 bytes) and keeps a
      *  violation this many days. The oldest go first. */
     double maxStorageGb{defaultMaxStorageGb};
@@ -187,7 +196,8 @@ struct ParseResult {
  * --violation (true or false), --violation-output-dir, --max-storage-gb, --keep-days,
  * --violation-min-free-gb,
  * --violation-image (true or false), --violation-clip (true or false),
- * --violation-clip-pre-seconds, --violation-clip-post-seconds, --archive (true or false),
+ * --violation-clip-pre-seconds, --violation-clip-post-seconds, --violation-clip-max-storage-gb,
+ * --archive (true or false),
  * --archive-output-dir, --archive-segment-seconds, --archive-max-storage-gb, --archive-keep-days,
  * --archive-min-free-gb, --stream (true or false), --stream-url, --max-frames,
  * --log-every-seconds, --log-level (error, warn, info, debug or verbose).
@@ -211,5 +221,13 @@ ParseResult parseOptions(const std::vector<const char*>& args, std::string_view 
  * @return The folder path.
  */
 std::string demoViolationDir(std::string_view demoOutputDir);
+
+/**
+ * @brief Free gigabytes that the volume must keep from the clips: clipFloorMarginGb more than from
+ *        the violations.
+ * @param options The options.
+ * @return The floor, 0 (off) when the one of the violations is off.
+ */
+double clipMinFreeGb(const AppOptions& options);
 
 #endif // APP_OPTIONS_H

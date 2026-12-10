@@ -1,7 +1,7 @@
 // The output branch and the evidence thread on real camera frames with made-up detections: every
 // frame is copied upright, boxes and labels are drawn, the video is encoded, and at the given
-// frames a violation of a made-up person happens, so that its JPEGs and its clip are written to
-// the output folder. tools/check/check_output.py checks the files.
+// frames a violation of a made-up person happens, so that its JPEGs and the video around it are
+// written to the output folder. tools/check/check_output.py checks the files.
 // Usage: probe_output <node> <width> <height> <rotation> <output_dir> <frames> <event_frames>
 //                     [max_storage_gb [keep_days [record_dir]]]
 //   node          : camera capture node, for example /dev/video11
@@ -28,6 +28,7 @@
 #include "app_options.h"
 #include "arguments.h"
 #include "camera.h"
+#include "clip_worker.h"
 #include "evidence_worker.h"
 #include "frame_data.h"
 #include "logger.h"
@@ -220,6 +221,7 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
     app.outputDir = options.outputDir;
     app.maxStorageGb = options.maxStorageGb;
     app.keepDays = options.keepDays;
+    app.violationClip = true;
     std::optional<RecordWorker> record;
     if (options.recordDir != nullptr) {
         app.archive = true;
@@ -231,7 +233,11 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
             return false;
         }
     }
-    const PacketSinks sinks{record ? &record->queue() : nullptr, nullptr, nullptr};
+    std::optional<ClipWorker> clip{ClipWorker::create(app, log)};
+    if (!clip) {
+        return false;
+    }
+    const PacketSinks sinks{record ? &record->queue() : nullptr, nullptr, nullptr, &clip->queue()};
     std::optional<OutputBranch> output{OutputBranch::create(app, camera.format(), sinks, log)};
     if (!output) {
         return false;
@@ -255,7 +261,8 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
             return false;
         }
     }
-    std::thread evidenceThread{[&] { evidence->run(*output->hub()); }};
+    std::thread evidenceThread{[&] { evidence->run(*output->hub(), &clip->inbox()); }};
+    std::thread clipThread{[&] { clip->run(); }};
     std::thread recordThread;
     if (record) {
         recordThread = std::thread{[&] { record->run(); }};
@@ -277,7 +284,6 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
         succeeded = succeeded && output->encode(data, frame->captureSeconds, times);
         encodeTimes.push_back(times.encode);
     }
-    output->finish();
     // Gives the evidence thread time to finish the queue, then ends it.
     output->hub()->queue.close();
     if (record) {
@@ -285,13 +291,17 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
         recordThread.join();
     }
     evidenceThread.join();
+    clip->close();
+    clipThread.join();
     const BranchCounts counts{output->counts()};
     const EvidenceCounts& saved{evidence->counts()};
+    const ClipCounts& clips{clip->counts()};
     log.info("frames ", counts.frames, ", violations saved ", saved.violationsSaved.load(),
-             " failed ", saved.violationsFailed.load(), ", clips saved ", saved.clipsSaved.load(),
-             " failed ", saved.clipsFailed.load(), ", refused ", saved.violationsRefused.load(),
-             ", old removed ", saved.violationsRemoved.load(), ", evidence dropped ",
-             counts.evidenceDropped, ", clips skipped ", counts.clipsSkipped);
+             " failed ", saved.violationsFailed.load(), ", with a clip ", clips.withClip,
+             " without ", clips.withoutClip, " (files ", clips.filesSaved, ", write errors ",
+             clips.writeErrors, ", queue overflows ", clip->queue().overflowCount(), "), refused ",
+             saved.violationsRefused.load(), ", old removed ", saved.violationsRemoved.load(),
+             ", evidence dropped ", counts.evidenceDropped);
     if (record) {
         log.info("recording: segments ", record->counts().segmentsSaved.load(), ", bytes ",
                  record->counts().bytesSaved.load(), ", write errors ",
@@ -300,9 +310,8 @@ bool run(const Camera& camera, const StopSignal& stop, const Options& options, c
                  record->queue().overflowCount(), ", dropped ", record->queue().droppedCount());
     }
     const auto expected{static_cast<std::int64_t>(options.events.size())};
-    return succeeded && saved.violationsSaved.load() == expected &&
-           saved.clipsSaved.load() == expected && saved.violationsFailed.load() == 0 &&
-           saved.clipsFailed.load() == 0;
+    return succeeded && saved.violationsSaved.load() == expected && clips.withClip == expected &&
+           saved.violationsFailed.load() == 0;
 }
 } // namespace
 

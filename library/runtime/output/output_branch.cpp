@@ -15,27 +15,12 @@ using Clock = std::chrono::steady_clock;
 
 constexpr int noFence{-1};
 constexpr std::size_t bitsPerByte{8};
-constexpr std::size_t bytesPerKilobit{125}; // 1000 bits / 8
 // Boxes that one frame can draw: every detection and every track.
 // The detections of the classes without a role, and per track its box, its head and its body.
 constexpr std::size_t boxCapacity{maxDetections + (3 * defaultTrackCapacity)};
 
 double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-}
-
-// The clips are cut from the one video stream, so their buffers follow its bitrate.
-std::optional<ClipConfig> clipConfigOf(const AppOptions& options) {
-    if (!options.violationClip) {
-        return std::nullopt;
-    }
-    ClipConfig config;
-    config.bytesPerSecond = static_cast<std::size_t>(options.videoKbps) * bytesPerKilobit;
-    config.preSeconds = options.clipPreSeconds;
-    config.postSeconds = options.clipPostSeconds;
-    config.gopSeconds = 1.0;
-    config.framesPerSecond = defaultVideoFps;
-    return config;
 }
 
 // Said when a buffer of the low heap cannot be had: the board gives about 75 MB of it, and the
@@ -48,7 +33,7 @@ void hintLowHeap(const Logger& log) {
 // The queues that take every packet, those that exist.
 std::vector<PacketQueue*> queuesOf(const PacketSinks& sinks) {
     std::vector<PacketQueue*> queues;
-    for (PacketQueue* queue : {sinks.recording, sinks.demoVideo, sinks.stream}) {
+    for (PacketQueue* queue : {sinks.recording, sinks.demoVideo, sinks.stream, sinks.clip}) {
         if (queue != nullptr) {
             queues.push_back(queue);
         }
@@ -98,9 +83,7 @@ struct BranchState {
     void dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t eventCount);
     void dropEvidence(const ViolationEvent& event);
     void buildBoxes(const FrameData& data);
-    void queueClips();
     bool encodeVideo(double seconds, BranchTimes& times);
-    ClipRecorder* recorder() const;
 
     float minConfidence;
     // Class index of Person: its boxes come from the tracks, not from the detections.
@@ -121,24 +104,10 @@ struct BranchState {
     // Null when the violations are not stored.
     std::unique_ptr<EvidenceHub> evidence;
     std::vector<OverlayBox> boxes;
-    std::int64_t nextEventId{1};
     BranchCounts totals;
 };
 
-// The clip recorder, or null when clips are off or the violations are not stored.
-ClipRecorder* BranchState::recorder() const {
-    if (!evidence) {
-        return nullptr;
-    }
-    std::optional<ClipRecorder>& clips{evidence->clips};
-    if (!clips) {
-        return nullptr;
-    }
-    return &clips.value();
-}
-
-// Encodes the drawn frame and hands the packet to the clips and the queues. false on an encoder
-// failure.
+// Encodes the drawn frame and hands the packet to the queues. false on an encoder failure.
 bool BranchState::encodeVideo(double seconds, BranchTimes& times) {
     if (!encoder) {
         return true;
@@ -149,11 +118,8 @@ bool BranchState::encodeVideo(double seconds, BranchTimes& times) {
         return false;
     }
     times.encode = millisecondsSince(encodeStart);
-    if (ClipRecorder* clips{recorder()}; clips != nullptr) {
-        clips->addPacket(packet->data, packet->size, packet->keyFrame, seconds);
-    }
-    // A full queue drops the packet and counts it (the recording, the demo file or the stream then
-    // has a break): the frame threads never wait for the disk or the network.
+    // A full queue drops the packet and counts it (the recording, the demo file, the stream or the
+    // clip then has a break): the frame threads never wait for the disk or the network.
     for (PacketQueue* queue : queues) {
         (void)queue->push(packet->data, packet->size, packet->keyFrame, seconds);
     }
@@ -231,7 +197,6 @@ EvidenceSlot* BranchState::takeEvidence(const FrameData& data, std::size_t event
     const Clock::time_point start{Clock::now()};
     for (std::size_t index{0}; index < eventCount; ++index) {
         taken.events.at(index) = data.events.at(index);
-        taken.eventIds.at(index) = nextEventId++;
     }
     taken.eventCount = eventCount;
     taken.wallTime = std::time(nullptr);
@@ -263,15 +228,14 @@ bool BranchState::drawFrame(const FrameData& data, EvidenceSlot* evidenceSlot, B
     return copied;
 }
 
-// Hands the images of an evidence slot to the evidence thread and starts the clips of its
-// violations. A full queue drops the evidence, handed back for a resend.
+// Hands the images of an evidence slot to the evidence thread. A full queue drops the evidence,
+// handed back for a resend.
 void BranchState::dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t eventCount) {
     const auto position{std::find_if(evidence->slots.begin(), evidence->slots.end(),
                                      [&evidenceSlot](const std::unique_ptr<EvidenceSlot>& item) {
                                          return item.get() == &evidenceSlot;
                                      })};
     EvidenceJob job;
-    job.kind = EvidenceKind::Images;
     job.slot = static_cast<std::size_t>(position - evidence->slots.begin());
     if (!evidence->queue.put(job)) {
         // Before the slot goes back: the slot holds the events.
@@ -279,36 +243,6 @@ void BranchState::dispatchEvidence(EvidenceSlot& evidenceSlot, std::size_t event
             dropEvidence(evidenceSlot.events.at(event));
         }
         evidenceSlot.busy.store(false, std::memory_order_release);
-        return;
-    }
-    ClipRecorder* clips{recorder()};
-    for (std::size_t event{0}; clips != nullptr && event < eventCount; ++event) {
-        if (!clips->start(evidenceSlot.eventIds.at(event))) {
-            ++totals.clipsSkipped;
-        }
-    }
-}
-
-// Hands every finished clip to the evidence thread, or gives its buffer back when the queue is
-// full.
-void BranchState::queueClips() {
-    ClipRecorder* clips{recorder()};
-    if (clips == nullptr) {
-        return;
-    }
-    while (const std::optional<ClipRef> clip{clips->finished()}) {
-        EvidenceJob job;
-        job.kind = EvidenceKind::Clip;
-        job.slot = clip->slot;
-        job.eventId = clip->eventId;
-        job.data = clip->data;
-        job.size = clip->size;
-        job.packets = clip->packets;
-        job.packetCount = clip->packetCount;
-        if (!evidence->queue.put(job)) {
-            clips->release(clip->slot);
-            ++totals.clipsSkipped;
-        }
     }
 }
 
@@ -350,16 +284,15 @@ std::optional<OutputBranch> OutputBranch::create(const AppOptions& options,
     std::unique_ptr<EvidenceHub> hub;
     if (options.violation) {
         const std::size_t imageBytes{imageCopier ? imageCopier->bytes() : 0};
-        hub = makeEvidenceHub(EvidenceConfig{imageBytes, images, clipConfigOf(options)}, log);
+        hub = makeEvidenceHub(EvidenceConfig{imageBytes, images}, log);
         if (!hub) {
             hintLowHeap(log);
             return std::nullopt;
         }
     }
     std::vector<PacketQueue*> queues{queuesOf(sinks)};
-    const bool clips{hub && hub->clips};
     std::optional<VideoEncoder> encoder;
-    if (clips || !queues.empty()) {
+    if (!queues.empty()) {
         encoder = makeEncoder(options, format, *snapshot, log);
         if (!encoder) {
             return std::nullopt;
@@ -419,22 +352,11 @@ bool OutputBranch::encode(const FrameData& data, double seconds, BranchTimes& ti
     if (evidenceSlot != nullptr) {
         branch.dispatchEvidence(*evidenceSlot, eventCount);
     }
-    branch.queueClips();
     return true;
-}
-
-void OutputBranch::finish() noexcept {
-    if (ClipRecorder* clips{state->recorder()}; clips != nullptr) {
-        clips->finishAll();
-    }
-    state->queueClips();
 }
 
 BranchCounts OutputBranch::counts() const noexcept {
     BranchCounts result{state->totals};
     result.boxesDropped = state->overlay.overflowCount() + state->labels.overflowCount();
-    if (const ClipRecorder* clips{state->recorder()}; clips != nullptr) {
-        result.clipsCut = clips->cutCount();
-    }
     return result;
 }

@@ -39,6 +39,7 @@ bool PacketQueue::push(const std::uint8_t* data, std::size_t size, bool keyFrame
     ++count;
     head = (head + size) % ring.size();
     used += size;
+    newest = seconds;
     dropping = false;
     ready.notify_one();
     return true;
@@ -62,6 +63,39 @@ PopResult PacketQueue::popFor(QueuedPacket& out, std::chrono::milliseconds timeo
     --count;
     used -= entry.size;
     return PopResult::Packet;
+}
+
+std::optional<PacketHead> PacketQueue::peek() const {
+    const std::lock_guard<std::mutex> lock{guard};
+    if (count == 0) {
+        return std::nullopt;
+    }
+    const Entry& oldest{index.at(first)};
+    return PacketHead{oldest.keyFrame, oldest.seconds};
+}
+
+std::optional<double> PacketQueue::newestSeconds() const {
+    const std::lock_guard<std::mutex> lock{guard};
+    return newest;
+}
+
+void PacketQueue::dropBefore(double seconds) {
+    const std::lock_guard<std::mutex> lock{guard};
+    std::size_t kept{0};
+    for (std::size_t at{0}; at < count; ++at) {
+        const Entry& entry{index.at((first + at) % index.size())};
+        if (entry.seconds > seconds) {
+            break;
+        }
+        if (entry.keyFrame) {
+            kept = at;
+        }
+    }
+    for (; kept > 0; --kept) {
+        used -= index.at(first).size;
+        first = (first + 1) % index.size();
+        --count;
+    }
 }
 
 void PacketQueue::close() {

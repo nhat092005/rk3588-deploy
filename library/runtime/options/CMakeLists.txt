@@ -19,6 +19,7 @@ if(CMAKE_CROSSCOMPILING)
                rule_lib
                store_lib
                record_lib
+               clip_lib
                stream_lib
     )
 endif()

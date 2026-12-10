@@ -15,6 +15,7 @@
 #include "byte_tracker.h"
 #include "part_state.h"
 #include "camera.h"
+#include "clip_worker.h"
 #include "cpu_affinity.h"
 #include "dmabuf.h"
 #include "evidence_worker.h"
@@ -68,6 +69,8 @@ constexpr int writerCpu{4};
 constexpr int evidenceCpu{7};
 // The recording thread mostly waits for the disk, so a small core will do.
 constexpr int recordCpu{3};
+// So does the clip thread.
+constexpr int clipCpu{3};
 // The stream thread waits for the network, and the ffmpeg it starts inherits this core: a small
 // one, apart from the five threads above and the recording.
 constexpr int streamCpu{2};
@@ -122,6 +125,7 @@ struct Parts {
     std::optional<RecordWorker> record;
     std::optional<DemoVideoWorker> demoVideo;
     std::optional<StreamWorker> stream;
+    std::optional<ClipWorker> clip;
     OutputBranch output;
     // Empty when the violations are not stored (--violation false).
     std::optional<EvidenceWorker> evidence;
@@ -139,7 +143,8 @@ struct PipelineState {
           partState{std::move(parts.partState)}, rule{std::move(parts.rule)},
           mapping{parts.mapping}, record{std::move(parts.record)},
           demoVideo{std::move(parts.demoVideo)}, stream{std::move(parts.stream)},
-          output{std::move(parts.output)}, evidence{std::move(parts.evidence)} {
+          clip{std::move(parts.clip)}, output{std::move(parts.output)},
+          evidence{std::move(parts.evidence)} {
         persons.reserve(maxDetections);
     }
     PipelineState(const PipelineState&) = delete;
@@ -164,6 +169,7 @@ struct PipelineState {
     std::optional<RecordWorker> record;
     std::optional<DemoVideoWorker> demoVideo;
     std::optional<StreamWorker> stream;
+    std::optional<ClipWorker> clip;
     OutputBranch output;
     std::optional<EvidenceWorker> evidence;
     std::vector<Detection> persons;
@@ -379,6 +385,16 @@ std::optional<StreamWorker> makeStream(const AppOptions& options, const Logger& 
     return stream;
 }
 
+// The clip worker when the clips of the violations are on. false when it is wanted and cannot be
+// made.
+bool makeClip(const AppOptions& options, std::optional<ClipWorker>& clip, const Logger& log) {
+    if (options.violation && options.violationClip) {
+        clip = ClipWorker::create(options, log);
+        return clip.has_value();
+    }
+    return true;
+}
+
 std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
     // First, so that a folder that cannot be used stops the run before the model is loaded and the
     // camera is opened.
@@ -419,10 +435,14 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
             return std::nullopt;
         }
     }
+    std::optional<ClipWorker> clip;
+    if (!makeClip(options, clip, log)) {
+        return std::nullopt;
+    }
     std::optional<StreamWorker> stream{makeStream(options, log)};
     const PacketSinks sinks{record ? &record->queue() : nullptr,
                             demoVideo ? &demoVideo->queue() : nullptr,
-                            stream ? &stream->queue() : nullptr};
+                            stream ? &stream->queue() : nullptr, clip ? &clip->queue() : nullptr};
     std::optional<OutputBranch> output{OutputBranch::create(options, format, sinks, log)};
     if (!output) {
         return std::nullopt;
@@ -462,6 +482,7 @@ std::optional<Parts> makeParts(const AppOptions& options, const Logger& log) {
                  std::move(record),
                  std::move(demoVideo),
                  std::move(stream),
+                 std::move(clip),
                  std::move(*output),
                  std::move(evidence)};
 }
@@ -854,8 +875,7 @@ void reportWriter(PipelineState& state, WriterStats& stats) {
                    Fixed{encode.median, timePrecision}, "/", Fixed{encode.maximum, timePrecision},
                    ", frames ", counts.frames, ", video dropped ",
                    state.counters.droppedOutput.load(), ", evidence dropped ",
-                   counts.evidenceDropped, ", clips skipped ", counts.clipsSkipped, ", clips cut ",
-                   counts.clipsCut, ", boxes dropped ", counts.boxesDropped);
+                   counts.evidenceDropped, ", boxes dropped ", counts.boxesDropped);
     stats.copy.clear();
     stats.draw.clear();
     stats.encode.clear();
@@ -908,13 +928,12 @@ void writerLoop(PipelineState& state) {
         }
     }
     state.toWriter.close();
-    state.output.finish();
 }
 
 void evidenceLoop(PipelineState& state) {
     pinCurrentThread(evidenceCpu, "evidence", state.log);
     if (state.evidence) {
-        state.evidence->run(*state.output.hub());
+        state.evidence->run(*state.output.hub(), state.clip ? &state.clip->inbox() : nullptr);
     }
 }
 
@@ -929,6 +948,13 @@ void demoVideoLoop(PipelineState& state) {
     pinCurrentThread(demoVideoCpu, "demo video", state.log);
     if (state.demoVideo) {
         state.demoVideo->run();
+    }
+}
+
+void clipLoop(PipelineState& state) {
+    pinCurrentThread(clipCpu, "clip", state.log);
+    if (state.clip) {
+        state.clip->run();
     }
 }
 
@@ -948,7 +974,7 @@ constexpr int gbPrecision{1};
 // would trim a folder before it reaches its own limit.
 // `evidence` is null when the violations are not stored: there is no violation folder then.
 void warnIfOverCommitted(const AppOptions& options, const EvidenceWorker* evidence,
-                         const RecordWorker* record, const Logger& log) {
+                         const ClipWorker* clip, const RecordWorker* record, const Logger& log) {
     const std::string violationDir{options.outputDir};
     std::vector<FolderBudget> sharing;
     if (evidence != nullptr) {
@@ -956,6 +982,12 @@ void warnIfOverCommitted(const AppOptions& options, const EvidenceWorker* eviden
             FolderBudget{static_cast<std::uint64_t>(options.maxStorageGb * bytesPerGigabyte),
                          static_cast<std::uint64_t>(options.minFreeGb * bytesPerGigabyte),
                          evidence->storedBytes()});
+    }
+    if (clip != nullptr) {
+        sharing.push_back(
+            FolderBudget{static_cast<std::uint64_t>(options.clipMaxStorageGb * bytesPerGigabyte),
+                         static_cast<std::uint64_t>(clipMinFreeGb(options) * bytesPerGigabyte),
+                         clip->storedBytes()});
     }
     if (record != nullptr) {
         const std::string archiveDir{options.archiveDir};
@@ -982,12 +1014,22 @@ void warnIfOverCommitted(const AppOptions& options, const EvidenceWorker* eviden
     const std::optional<std::uint64_t> free{volumeFreeBytes(violationDir)};
     if (free && overCommitted(sharing, *free)) {
         log.warn("the storage limits do not fit the free space of ", violationDir, ": ",
-                 sharing.size() > 1 ? "violations plus archive plus the floor"
-                                    : "violations plus the floor",
-                 " exceed the ", Fixed{static_cast<double>(*free) * bytesToGb, gbPrecision},
+                 "the folders that share it plus the floor exceed the ",
+                 Fixed{static_cast<double>(*free) * bytesToGb, gbPrecision},
                  " GB free: the free-space floor will trim the oldest files before a limit is "
                  "reached");
     }
+}
+// The line of the clips at the end of a run.
+void reportClips(ClipWorker& clip, const Logger& log) {
+    const ClipCounts& counts{clip.counts()};
+    const PacketQueue& queue{clip.queue()};
+    log.info("clips: files saved ", counts.filesSaved, " (", counts.bytesSaved,
+             " bytes), violations with a clip ", counts.withClip, ", without ", counts.withoutClip,
+             " (not asked ", clip.inbox().refusedCount(), "), files refused ", counts.filesRefused,
+             ", write errors ", counts.writeErrors, ", old removed ", counts.filesRemoved,
+             ", queue overflows ", queue.overflowCount(), ", packets dropped ",
+             queue.droppedCount());
 }
 } // namespace
 
@@ -1000,7 +1042,9 @@ std::optional<Pipeline> Pipeline::create(const AppOptions& options, const Logger
     const std::optional<RecordWorker>& record{state->record};
     const RecordWorker* recording{record ? &*record : nullptr};
     const std::optional<EvidenceWorker>& evidence{state->evidence};
-    warnIfOverCommitted(options, evidence ? &*evidence : nullptr, recording, log);
+    const std::optional<ClipWorker>& clip{state->clip};
+    warnIfOverCommitted(options, evidence ? &*evidence : nullptr, clip ? &*clip : nullptr,
+                        recording, log);
     return std::optional<Pipeline>{Pipeline{std::move(state)}};
 }
 
@@ -1014,6 +1058,10 @@ bool Pipeline::run(const StopSignal& stop) {
     std::thread evidenceThread;
     if (pipe.evidence) {
         evidenceThread = std::thread{[&pipe] { evidenceLoop(pipe); }};
+    }
+    std::thread clipThread;
+    if (pipe.clip) {
+        clipThread = std::thread{[&pipe] { clipLoop(pipe); }};
     }
     std::thread recordThread;
     if (pipe.record) {
@@ -1067,14 +1115,19 @@ bool Pipeline::run(const StopSignal& stop) {
                       pipe.counters.violations.load(), " (saved ", saved.violationsSaved.load(),
                       ", failed ", saved.violationsFailed.load(), ", sent again ",
                       pipe.counters.resentViolations.load(), ", lost ", lostViolations(pipe),
-                      "), clips saved ", saved.clipsSaved.load(), " (failed ",
-                      saved.clipsFailed.load(), "), refused ", saved.violationsRefused.load(),
-                      ", old removed ", saved.violationsRemoved.load(), ", dropped camera ",
+                      "), refused ", saved.violationsRefused.load(), ", old removed ",
+                      saved.violationsRemoved.load(), ", dropped camera ",
                       pipe.counters.droppedCamera.load(), ", bad ", pipe.counters.badFrames.load());
     } else {
         pipe.log.info("processed ", pipe.counters.frames.load(), " frames, violations ",
                       pipe.counters.violations.load(), " (not stored), dropped camera ",
                       pipe.counters.droppedCamera.load(), ", bad ", pipe.counters.badFrames.load());
+    }
+    if (pipe.clip) {
+        // After the evidence thread, which tells about the last violations.
+        pipe.clip->close();
+        clipThread.join();
+        reportClips(*pipe.clip, pipe.log);
     }
     if (pipe.record) {
         const RecordCounts& recorded{pipe.record->counts()};

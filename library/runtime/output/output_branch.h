@@ -28,14 +28,15 @@ struct BranchTimes {
 };
 
 /**
- * @brief The queues that every encoded packet is pushed into besides the clip ring: one for the
- *        continuous recording, one for the video of a demo run and one for the live stream, each
- *        null for none. Each must outlive the branch.
+ * @brief The queues that every encoded packet is pushed into: one for the continuous recording, one
+ *        for the video of a demo run, one for the live stream and one for the clips of the
+ *        violations, each null for none. Each must outlive the branch.
  */
 struct PacketSinks {
     PacketQueue* recording{nullptr};
     PacketQueue* demoVideo{nullptr};
     PacketQueue* stream{nullptr};
+    PacketQueue* clip{nullptr};
 };
 
 /** @brief Counts that the output branch keeps since its creation. */
@@ -45,10 +46,6 @@ struct BranchCounts {
     std::size_t evidenceDropped{0};
     /** Dropped violations that could not be handed back (the resend mailbox was full): lost. */
     std::size_t resendRefused{0};
-    /** Violations whose clip was skipped (no buffer, no key frame) or lost in the queue. */
-    std::size_t clipsSkipped{0};
-    /** Clips that ended before their post time because their buffer was full. */
-    std::size_t clipsCut{0};
     /** Boxes that did not fit the overlay or the labels. */
     std::size_t boxesDropped{0};
     /** Frames since creation. */
@@ -57,20 +54,20 @@ struct BranchCounts {
 
 /**
  * @brief The writer thread's work on one frame: copy the camera frame upright with the RGA, draw
- *        the boxes and labels, encode the video, keep the packet in the clip ring, and hand the
- *        evidence of a violation to the evidence thread. Move-only.
+ *        the boxes and labels, encode the video, and hand the evidence of a violation to the
+ *        evidence thread. Move-only.
  *
- * One thread calls copy(), encode() and finish(). The frame goes through two calls so that the
+ * One thread calls copy() and encode(). The frame goes through two calls so that the
  * caller can return the camera buffer between them.
  */
 class OutputBranch {
 public:
     /**
      * @brief Allocates the snapshot slot, the drawing, the evidence hub and one video encoder at
-     *        the frame size, shared by the clips and every queue (none when nothing reads it).
-     * @param options The command line: video bitrate, clip times, minimum confidence.
+     *        the frame size, shared by every queue (none when nothing reads it).
+     * @param options The command line: video bitrate, minimum confidence.
      * @param format The camera frame format.
-     * @param sinks Where every encoded packet is pushed for the recording and the stream.
+     * @param sinks Where every encoded packet is pushed.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The branch, or empty on failure, which is logged.
      */
@@ -89,7 +86,7 @@ public:
     /** @brief Bytes per line of the upright frame. */
     int imageStride() const noexcept;
 
-    /** @brief The evidence slots, clip recorder and queue, for the evidence thread. Owned by the
+    /** @brief The evidence slots and queue, for the evidence thread. Owned by the
      *         branch. Null when the violations are not stored (--violation false). */
     EvidenceHub* hub() noexcept;
 
@@ -109,10 +106,6 @@ public:
      * @return false when the RGA or the encoder fails, which is logged.
      */
     [[nodiscard]] bool encode(const FrameData& data, double seconds, BranchTimes& times) noexcept;
-
-    /** @brief Ends the clips that are still being recorded and hands them over. Call at the end
-     *         of the stream. */
-    void finish() noexcept;
 
     /** @brief The counts since creation. */
     BranchCounts counts() const noexcept;

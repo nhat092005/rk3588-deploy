@@ -1,15 +1,14 @@
 #ifndef EVIDENCE_WORKER_H
 #define EVIDENCE_WORKER_H
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <string>
 
 #include "app_options.h"
+#include "clip_inbox.h"
 #include "evidence_hub.h"
 #include "jpeg_encoder.h"
 #include "logger.h"
@@ -20,8 +19,6 @@
 struct EvidenceCounts {
     std::atomic<std::int64_t> violationsSaved{0};
     std::atomic<std::int64_t> violationsFailed{0};
-    std::atomic<std::int64_t> clipsSaved{0};
-    std::atomic<std::int64_t> clipsFailed{0};
     /** Violations not stored because the volume had no room even after removing the old ones. */
     std::atomic<std::int64_t> violationsRefused{0};
     /** Old violations removed to keep the limits. */
@@ -30,11 +27,12 @@ struct EvidenceCounts {
 
 /**
  * @brief The work of the evidence thread: for each request of the hub's queue, encode the two
- *        images of the violations as JPEGs (unless --violation-image is false) and store them, or
- *        add a finished clip to the directory of its violation. It also keeps the folder within its
- * limits (ViolationRetention): at the start, after every stored violation or clip, and once an
- * hour. It runs in the thread that calls run(); the disk and the JPEG encoder are slow, so the
- * frame threads never wait for it. Move-only through its members.
+ *        images of the violations as JPEGs (unless --violation-image is false), which frees the
+ * slot, and hand them to a saving thread, which stores them and tells the clip thread. The images
+ *        wait in RAM when the disk stalls, so a slow disk does not lose a violation. It also keeps
+ * the folder within its limits (ViolationRetention): at the start, after every stored violation,
+ * and once an hour. It runs in the thread that calls run(); the disk and the JPEG encoder are slow,
+ * so the frame threads never wait for it. Move-only through its members.
  */
 class EvidenceWorker {
 public:
@@ -60,10 +58,11 @@ public:
     ~EvidenceWorker();
 
     /**
-     * @brief Serves the hub's queue until it is closed and empty.
+     * @brief Serves the hub's queue until it is closed and empty and everything is stored.
      * @param hub The hub that the writer thread fills.
+     * @param clips Where every stored violation is noted for the clip thread, null for no clips.
      */
-    void run(EvidenceHub& hub) noexcept;
+    void run(EvidenceHub& hub, ClipInbox* clips) noexcept;
 
     /** @brief The counts, valid while the worker lives. */
     const EvidenceCounts& counts() const noexcept;

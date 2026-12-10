@@ -80,7 +80,28 @@ std::optional<RecordingRetention> RecordingRetention::create(const RecordingRete
     return std::optional<RecordingRetention>{std::move(retention)};
 }
 
-// Removes the hidden temporary files that an interrupted run left in the day directories.
+// Gives the leftover `<day>/.<name>.tmp` its final name `<day>/<name>`. false when it is empty or
+// the name is taken: there is nothing to keep then.
+bool RecordingRetention::recover(const std::string& path) {
+    const fs::path file{path};
+    const std::string name{file.filename().string()};
+    const fs::path target{file.parent_path() / name.substr(1, name.size() - 1 - tempEnding.size())};
+    std::error_code error;
+    if (fs::file_size(file, error) == 0 || error || fs::exists(target, error)) {
+        return false;
+    }
+    fs::rename(file, target, error);
+    if (error) {
+        log.warn("recording retention: cannot rename ", path, ": ", error.message());
+        return false;
+    }
+    ++recovered;
+    log.info("recording retention: kept leftover ", target.string());
+    return true;
+}
+
+// Removes (or completes) the hidden temporary files that an interrupted run left in the day
+// directories.
 void RecordingRetention::sweepTemporaries() {
     std::error_code error;
     for (const fs::directory_entry& day : listDirectory(fs::path{root}, error)) {
@@ -91,6 +112,9 @@ void RecordingRetention::sweepTemporaries() {
         std::error_code dayError;
         for (const fs::directory_entry& item : listDirectory(day.path(), dayError)) {
             if (!isRealFile(item) || !isTemporary(item.path().filename().string())) {
+                continue;
+            }
+            if (keepLeftovers && recover(item.path().string())) {
                 continue;
             }
             std::error_code removing;

@@ -9,7 +9,6 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -18,9 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include "handles.h"
 #include "logger.h"
-#include "video_file.h"
 #include "violation_store.h"
 
 namespace {
@@ -38,55 +35,6 @@ constexpr unsigned readOnlyMode{0555};
 constexpr std::uint8_t originalByte{0xA1};
 constexpr std::uint8_t markedByte{0xB2};
 constexpr std::size_t originalSize{1000};
-constexpr std::size_t clipSize{5000};
-constexpr std::uint8_t clipByte{0x77};
-constexpr std::size_t clipPackets{4};
-
-// A clip of the bytes, cut in a few packets of the same size (the first is a key frame).
-struct Clip {
-    Clip() : bytes(clipSize, clipByte) {
-        const std::size_t each{clipSize / clipPackets};
-        for (std::size_t index{0}; index < clipPackets; ++index) {
-            packets.push_back(PacketInfo{each, index == 0, static_cast<double>(index)});
-        }
-        packets.back().size += clipSize - (each * clipPackets);
-    }
-
-    StoredClip stored() const {
-        return StoredClip{bytes.data(), bytes.size(), packets.data(), packets.size()};
-    }
-
-    std::vector<std::uint8_t> bytes;
-    std::vector<PacketInfo> packets;
-};
-
-// A format that writes one line for each packet, to see what a store hands to a writer.
-class LineWriter final : public VideoFileWriter {
-public:
-    explicit LineWriter(int descriptor, const Logger& logger) : file{descriptor}, log{logger} {}
-
-    bool write(const std::uint8_t* /*data*/, std::size_t size, bool keyFrame,
-               double seconds) override {
-        const std::string line{std::to_string(size) + (keyFrame ? " key " : " delta ") +
-                               std::to_string(static_cast<int>(seconds)) + "\n"};
-        return writeBytes(file, reinterpret_cast<const std::uint8_t*>(line.data()), line.size(),
-                          log);
-    }
-    bool flush() override {
-        return true;
-    }
-    bool finish() override {
-        return writeBytes(file, reinterpret_cast<const std::uint8_t*>("end\n"), 4, log);
-    }
-
-private:
-    int file;
-    Logger log;
-};
-
-std::unique_ptr<VideoFileWriter> makeLineWriter(int descriptor, const Logger& log) {
-    return std::make_unique<LineWriter>(descriptor, log);
-}
 constexpr std::size_t markedSize{2000};
 constexpr int year{2026};
 constexpr int yearBase{1900};
@@ -97,6 +45,7 @@ constexpr int minute{15};
 constexpr int second{30};
 constexpr double startSeconds{12.5};
 constexpr double nowSeconds{13.5};
+constexpr double clipOffset{5.25};
 constexpr float boxLeft{100.0F};
 constexpr float boxTop{200.0F};
 constexpr float boxRight{300.0F};
@@ -173,7 +122,7 @@ std::string readText(const fs::path& path) {
 }
 
 unsigned modeOf(const fs::path& path) {
-    struct stat info {};
+    struct stat info{};
     return ::stat(path.c_str(), &info) == 0 ? info.st_mode & modeMask : 0U;
 }
 
@@ -266,69 +215,27 @@ void checkLayout(Check& check, const fs::path& root, const Logger& log) {
     check.expect(hiddenEntries(directory.parent_path()) == 0, "no temporary directory is left");
 }
 
-void checkClip(Check& check, const fs::path& root, const Logger& log) {
-    const std::optional<ViolationStore> store{storeAt(root, log)};
-    if (!store) {
-        check.expect(false, "store created for the clip");
-        return;
-    }
-    const Images images;
-    const std::optional<std::string> saved{
-        store->save(recordOf(eventOf(firstTrack + 1, false, true), images, false, wallTime()))};
-    if (!saved) {
-        check.expect(false, "violation saved for the clip");
-        return;
-    }
-    const Clip clipData;
-    const StoredClip bytes{clipData.stored()};
-    check.expect(store->saveClip(*saved, bytes), "the clip is saved");
-    const fs::path path{fs::path{*saved} / "clip.h265"};
-    check.expect(readText(path) == std::string(clipSize, static_cast<char>(clipByte)),
-                 "clip.h265 holds the clip bytes");
-    check.expect(modeOf(path) == defaultFileMode, "the clip has the configured mode");
-    check.expect(hiddenEntries(*saved) == 0, "no temporary clip file is left");
-    check.expect(!store->saveClip(*saved, bytes),
-                 "a second clip for the same violation is refused");
-    const std::optional<std::string> other{
-        store->save(recordOf(eventOf(firstTrack + 2, true, true), images, false, wallTime()))};
-    check.expect(other && !store->saveClip(*other, StoredClip{}), "an empty clip is refused");
-    StoredClip lopsided{clipData.stored()};
-    lopsided.packetCount = 2;
-    check.expect(other && !store->saveClip(*other, lopsided),
-                 "packets that do not add up to the bytes are refused");
-    StoredClip headless{clipData.stored()};
-    headless.packets = nullptr;
-    check.expect(other && !store->saveClip(*other, headless), "a clip without packets is refused");
-    check.expect(other && !fs::exists(fs::path{*other} / "clip.h265"), "and leaves no file");
-    const std::string gone{(root / "no-such-directory").string()};
-    check.expect(!store->saveClip(gone, bytes), "a missing directory is refused");
-}
-
-void checkClipFormat(Check& check, const fs::path& root, const Logger& log) {
-    const std::string text{root.string()};
-    const std::optional<ViolationStore> store{ViolationStore::create(
-        StoreConfig{text, defaultFileMode, VideoOutput{".mp4", &makeLineWriter}}, log)};
-    if (!store) {
-        check.expect(false, "store created for another format");
-        return;
-    }
-    const Images images;
-    const std::optional<std::string> saved{
-        store->save(recordOf(eventOf(firstTrack + 1, false, true), images, false, wallTime()))};
-    const Clip clipData;
-    check.expect(saved && store->saveClip(*saved, clipData.stored()), "the clip is saved as mp4");
-    if (!saved) {
-        return;
-    }
-    const fs::path path{fs::path{*saved} / "clip.mp4"};
-    check.expect(!fs::exists(fs::path{*saved} / "clip.h265"), "there is no clip.h265");
-    check.expect(readText(path) == "1250 key 0\n1250 delta 1\n1250 delta 2\n1250 delta 3\nend\n",
-                 "the writer got every packet, in order, and was finished");
-    check.expect(modeOf(path) == defaultFileMode, "the clip has the configured mode");
-    check.expect(hiddenEntries(*saved) == 0, "no temporary clip file is left");
-    check.expect(!ViolationStore::create(
-                     StoreConfig{text, defaultFileMode, VideoOutput{".mp4", nullptr}}, log),
-                 "a format without a writer is refused");
+// clip.json: its content, that it can be replaced and removed, and that nothing is left behind.
+void checkClipLink(Check& check, const fs::path& root, const Logger& log) {
+    const std::string directory{root.string()};
+    const ClipLink link{"clips/2026-11-16/101525.mp4", clipOffset};
+    const fs::path file{root / "clip.json"};
+    // Of a save that a power cut stopped.
+    std::ofstream{root / ".clip.json.tmp"} << "x";
+    check.expect(writeClipLink(directory, link, defaultFileMode, log), "the link is written");
+    check.expect(readText(file) == "{\n  \"file\": \"clips/2026-11-16/101525.mp4\",\n"
+                                   "  \"offset_seconds\": 5.250\n}\n",
+                 "clip.json names the file and the place in it");
+    check.expect(modeOf(file) == defaultFileMode, "the link has the configured mode");
+    check.expect(writeClipLink(directory, ClipLink{"other", 0.0}, defaultFileMode, log) &&
+                     contains(readText(file), "other"),
+                 "a link replaces the one before");
+    check.expect(hiddenEntries(root) == 0, "no temporary file is left");
+    removeClipLink(directory);
+    removeClipLink(directory);
+    check.expect(!fs::exists(file), "the link is removed, twice is fine");
+    check.expect(!writeClipLink((root / "missing").string(), link, defaultFileMode, log),
+                 "a missing directory is refused");
 }
 
 void checkNames(Check& check, const fs::path& root, const Logger& log) {
@@ -362,7 +269,7 @@ void checkNames(Check& check, const fs::path& root, const Logger& log) {
     }
 }
 
-// Without the images the violation is the event file alone, and a clip can still join it.
+// Without the images the violation is the event file alone.
 void checkNoImages(Check& check, const fs::path& root, const Logger& log) {
     const std::optional<ViolationStore> store{storeAt(root, log)};
     if (!store) {
@@ -384,9 +291,6 @@ void checkNoImages(Check& check, const fs::path& root, const Logger& log) {
     const std::string json{readText(directory / "event.json")};
     check.expect(contains(json, "\"original\": null") && contains(json, "\"marked\": null"),
                  "event.json says both images are null");
-    const Clip clipData;
-    check.expect(store->saveClip(*saved, clipData.stored()) && fs::exists(directory / "clip.h265"),
-                 "a clip joins a violation without images");
 }
 
 void checkRefusals(Check& check, const fs::path& root, const Logger& log) {
@@ -503,8 +407,7 @@ int main() {
     withRoot(check, log, checkCreate);
     withRoot(check, log, checkLayout);
     withRoot(check, log, checkNames);
-    withRoot(check, log, checkClip);
-    withRoot(check, log, checkClipFormat);
+    withRoot(check, log, checkClipLink);
     withRoot(check, log, checkNoImages);
     withRoot(check, log, checkRefusals);
     withRoot(check, log, checkFailure);

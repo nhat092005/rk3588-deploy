@@ -27,6 +27,11 @@ struct RecordingRetentionConfig {
     int keepDays{defaultArchiveKeepDays};
     /** Free bytes that the volume of the root must keep. 0 turns this limit off. */
     std::uint64_t minFreeBytes{defaultArchiveMinFreeBytes};
+    /** Keep the temporary files of an interrupted run: give them their final name instead of
+     * removing them. For segments that are flushed while they are written
+     * (SegmentConfig::syncKeyFrames) in a format that plays when it is cut short. An empty one is
+     * removed all the same. */
+    bool keepLeftovers{false};
 };
 
 /**
@@ -38,15 +43,16 @@ struct RecordingRetentionConfig {
  * (or `<HHMMSS>_<k>.h265`, or the same with `.mp4`: the format may change between runs). Any other
  * file or directory, and any symbolic link, is left alone and not counted. At creation it also
  * removes the hidden temporary files that SegmentWriter leaves when the program stops while a
- * segment is open (`.<HHMMSS>[_<k>].h265.tmp`, `.mp4.tmp`): nothing else writes in the folder, so
- * such a file is garbage. The age comes from the name, not from the modification time. The segments
- * are kept in an index in memory. Not thread safe: use it from the thread that writes the segments.
- * Move-only.
+ * segment is open (`.<HHMMSS>[_<k>].h265.tmp`, `.mp4.tmp`), or completes them when
+ * RecordingRetentionConfig::keepLeftovers is set: nothing else writes in the folder. The age comes
+ * from the name, not from the modification time. The segments are kept in an index in memory. Not
+ * thread safe: use it from the thread that writes the segments. Move-only.
  */
 class RecordingRetention {
 public:
     /**
-     * @brief Removes the leftover temporary files and reads the segments that are in the folder.
+     * @brief Removes or completes the leftover temporary files and reads the segments that are in
+     * the folder.
      * @param config The limits. maxBytes above 0, keepDays at least 1.
      * @param log Logger that the object keeps for the rest of its life.
      * @return The object, or empty when the root is not a directory or a limit is out of range,
@@ -94,6 +100,11 @@ public:
         return swept;
     }
 
+    /** @brief Leftover temporary files that create() gave their final name. */
+    std::size_t recoveredCount() const noexcept {
+        return recovered;
+    }
+
 private:
     struct Entry {
         std::string path;
@@ -103,9 +114,10 @@ private:
 
     RecordingRetention(const RecordingRetentionConfig& config, Logger logger)
         : root{config.root}, maxBytes{config.maxBytes}, keepDays{config.keepDays},
-          minFreeBytes{config.minFreeBytes}, log{logger} {}
+          minFreeBytes{config.minFreeBytes}, keepLeftovers{config.keepLeftovers}, log{logger} {}
 
     void sweepTemporaries();
+    bool recover(const std::string& path);
     void insert(Entry entry);
     void removeOldest();
     bool trimToFloor();
@@ -114,12 +126,14 @@ private:
     std::uint64_t maxBytes;
     int keepDays;
     std::uint64_t minFreeBytes;
+    bool keepLeftovers;
     Logger log;
     // Sorted by time, the oldest first.
     std::vector<Entry> entries;
     std::uint64_t total{0};
     std::size_t removed{0};
     std::size_t swept{0};
+    std::size_t recovered{0};
 };
 
 #endif // RECORDING_RETENTION_H

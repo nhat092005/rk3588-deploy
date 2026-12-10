@@ -1,28 +1,75 @@
 #include "evidence_worker.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <ctime>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
-#include "mp4_writer.h"
 #include "violation_retention.h"
 
 namespace {
 using Clock = std::chrono::steady_clock;
 
-// Violations whose directory is remembered, for the clips that arrive later.
-constexpr std::size_t rememberedCount{32};
 constexpr int timePrecision{1};
 // How often the folder is read again and the limits are checked when nothing happens.
 constexpr std::chrono::hours housekeepingPeriod{1};
+// Frames with violations that wait in RAM for the disk, about 1.4 MB each. A stalled eMMC (seconds)
+// must not hold back the evidence slots, of which there are two: a violation that finds none is
+// lost when it ends first.
+constexpr std::size_t saveCapacity{64};
 
 double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-struct Remembered {
-    std::int64_t eventId{0};
-    std::string directory;
+// The violations of one frame on their way to the disk. No images when they are off.
+struct SaveJob {
+    std::vector<ViolationEvent> events;
+    std::time_t wallTime{0};
+    std::vector<std::uint8_t> original;
+    std::vector<std::uint8_t> marked;
+    double jpegMs{0.0};
+};
+
+// The jobs between the thread that encodes the images and the one that writes them. put() waits
+// while it is full, which the disk has to be stuck for seconds to reach.
+class SaveQueue {
+public:
+    void put(SaveJob job) {
+        std::unique_lock<std::mutex> lock{guard};
+        changed.wait(lock, [this] { return jobs.size() < saveCapacity; });
+        jobs.push_back(std::move(job));
+        changed.notify_all();
+    }
+
+    TakeResult takeFor(SaveJob& job, std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock{guard};
+        changed.wait_for(lock, timeout, [this] { return !jobs.empty() || finished; });
+        if (jobs.empty()) {
+            return finished ? TakeResult::Closed : TakeResult::Timeout;
+        }
+        job = std::move(jobs.front());
+        jobs.pop_front();
+        changed.notify_all();
+        return TakeResult::Item;
+    }
+
+    void close() {
+        const std::lock_guard<std::mutex> lock{guard};
+        finished = true;
+        changed.notify_all();
+    }
+
+private:
+    std::mutex guard;
+    std::condition_variable changed;
+    std::deque<SaveJob> jobs;
+    bool finished{false};
 };
 } // namespace
 
@@ -37,10 +84,9 @@ struct EvidenceWorker::State {
     void housekeeping(bool rescan);
     bool hasRoom();
 
-    void saveImages(EvidenceSlot& slot);
-    void saveClip(EvidenceHub& hub, const EvidenceJob& job);
-    void remember(std::int64_t eventId, const std::string& directory);
-    const std::string* find(std::int64_t eventId) const;
+    void encodeImages(EvidenceSlot& slot, ClipInbox* clips);
+    void save(const SaveJob& job, ClipInbox* clips);
+    void saveLoop(ClipInbox* clips);
 
     Logger log;
     // The size of the frame, of the images and of the boxes of the saved events.
@@ -53,8 +99,7 @@ struct EvidenceWorker::State {
     // Whether the last check found room on the volume. The check runs again before a refusal.
     bool roomLeft{true};
     EvidenceCounts counts;
-    std::array<Remembered, rememberedCount> paths{};
-    std::size_t nextPath{0};
+    SaveQueue saves;
 };
 
 // Applies the limits (and reads the folder again when asked) and notes whether there is room.
@@ -80,106 +125,95 @@ bool EvidenceWorker::State::hasRoom() {
     return roomLeft;
 }
 
-void EvidenceWorker::State::remember(std::int64_t eventId, const std::string& directory) {
-    paths.at(nextPath) = Remembered{eventId, directory};
-    nextPath = (nextPath + 1) % paths.size();
-}
-
-const std::string* EvidenceWorker::State::find(std::int64_t eventId) const {
-    for (const Remembered& entry : paths) {
-        if (entry.eventId == eventId && !entry.directory.empty()) {
-            return &entry.directory;
-        }
-    }
-    return nullptr;
-}
-
-// The two JPEGs of an evidence slot (none when the images are off), then one stored violation per
-// event of the frame.
-void EvidenceWorker::State::saveImages(EvidenceSlot& slot) {
-    if (!hasRoom()) {
-        counts.violationsRefused.fetch_add(static_cast<std::int64_t>(slot.eventCount));
-        log.error(slot.eventCount, " violation(s) not stored: no room on the volume");
-        slot.eventCount = 0;
-        slot.busy.store(false, std::memory_order_release);
-        return;
-    }
+// The two JPEGs of an evidence slot (none when the images are off), handed to the saving thread.
+// The slot is free again as soon as they are encoded: it never waits for the disk. The clip thread
+// is told first.
+void EvidenceWorker::State::encodeImages(EvidenceSlot& slot, ClipInbox* clips) {
     const Clock::time_point start{Clock::now()};
-    // Both stay empty when the images are off.
-    StoredBytes originalBytes;
-    StoredBytes markedBytes;
-    bool withImages{false};
-    bool imagesFailed{false};
+    // The video starts now: the disk may take seconds for the images. A full inbox counts it.
+    if (clips != nullptr && slot.eventCount > 0) {
+        (void)clips->put(SavedViolation{{}, slot.events.front().nowSeconds});
+    }
+    SaveJob job;
+    job.events.assign(slot.events.data(), slot.events.data() + slot.eventCount);
+    job.wallTime = slot.wallTime;
+    bool encoded{true};
     if (originalJpeg && markedJpeg && slot.original && slot.marked) {
-        withImages = true;
         const std::optional<std::size_t> original{originalJpeg->encode(slot.original->source)};
         const std::optional<std::size_t> marked{markedJpeg->encode(slot.marked->source)};
-        if (original && marked) {
-            originalBytes = StoredBytes{originalJpeg->data(), *original};
-            markedBytes = StoredBytes{markedJpeg->data(), *marked};
-        } else {
-            imagesFailed = true;
+        encoded = original && marked;
+        if (encoded) {
+            job.original.assign(originalJpeg->data(), originalJpeg->data() + *original);
+            job.marked.assign(markedJpeg->data(), markedJpeg->data() + *marked);
         }
     }
-    const double jpegMs{millisecondsSince(start)};
-    for (std::size_t index{0}; index < slot.eventCount; ++index) {
-        if (imagesFailed) {
-            counts.violationsFailed.fetch_add(1);
-            continue;
-        }
+    slot.eventCount = 0;
+    slot.busy.store(false, std::memory_order_release);
+    if (!encoded) {
+        counts.violationsFailed.fetch_add(static_cast<std::int64_t>(job.events.size()));
+        return;
+    }
+    job.jpegMs = millisecondsSince(start);
+    saves.put(std::move(job));
+}
+
+// One stored violation per event of the frame, noted for the clip thread.
+void EvidenceWorker::State::save(const SaveJob& job, ClipInbox* clips) {
+    if (!hasRoom()) {
+        counts.violationsRefused.fetch_add(static_cast<std::int64_t>(job.events.size()));
+        log.error(job.events.size(), " violation(s) not stored: no room on the volume");
+        return;
+    }
+    for (const ViolationEvent& event : job.events) {
         ViolationRecord record;
-        record.event = slot.events.at(index);
-        record.wallTime = slot.wallTime;
+        record.event = event;
+        record.wallTime = job.wallTime;
         record.imageWidth = size.width;
         record.imageHeight = size.height;
-        record.original = originalBytes;
-        record.marked = markedBytes;
+        record.original = StoredBytes{job.original.data(), job.original.size()};
+        record.marked = StoredBytes{job.marked.data(), job.marked.size()};
         const std::optional<std::string> directory{store.save(record)};
         if (!directory) {
             counts.violationsFailed.fetch_add(1);
             continue;
         }
-        remember(slot.eventIds.at(index), *directory);
         retention.add(*directory);
+        // A full inbox counts what it refuses: the violation is whole, it has no clip.
+        if (clips != nullptr) {
+            (void)clips->put(SavedViolation{*directory, event.nowSeconds});
+        }
         counts.violationsSaved.fetch_add(1);
-        if (withImages) {
-            log.info("violation saved ", *directory, " (jpeg x2 ", Fixed{jpegMs, timePrecision},
-                     " ms)");
-        } else {
+        if (job.original.empty()) {
             log.info("violation saved ", *directory, " (no images)");
+        } else {
+            log.info("violation saved ", *directory, " (jpeg x2 ", Fixed{job.jpegMs, timePrecision},
+                     " ms)");
         }
     }
-    slot.eventCount = 0;
-    slot.busy.store(false, std::memory_order_release);
     housekeeping(false);
 }
 
-void EvidenceWorker::State::saveClip(EvidenceHub& hub, const EvidenceJob& job) {
-    const std::string* directory{find(job.eventId)};
-    const bool saved{
-        directory != nullptr && hasRoom() &&
-        store.saveClip(*directory, StoredClip{job.data, job.size, job.packets, job.packetCount})};
-    if (saved) {
-        retention.addBytes(*directory, job.size);
-        counts.clipsSaved.fetch_add(1);
-        log.info("clip saved in ", *directory, " (", job.size, " bytes)");
-    } else {
-        counts.clipsFailed.fetch_add(1);
-        log.warn("clip of event ", job.eventId, " not saved");
-    }
-    if (hub.clips) {
-        hub.clips->release(job.slot);
-    }
-    if (saved) {
-        housekeeping(false);
+// The saving thread: writes until the queue is closed and empty.
+void EvidenceWorker::State::saveLoop(ClipInbox* clips) {
+    SaveJob job;
+    while (true) {
+        const TakeResult result{saves.takeFor(job, housekeepingPeriod)};
+        if (result == TakeResult::Closed) {
+            break;
+        }
+        if (result == TakeResult::Timeout) {
+            housekeeping(true);
+        } else {
+            save(job, clips);
+        }
     }
 }
 
 std::optional<EvidenceWorker> EvidenceWorker::create(const AppOptions& options, ImageSize size,
                                                      int stride, bool fullRange,
                                                      const Logger& log) {
-    std::optional<ViolationStore> store{ViolationStore::create(
-        StoreConfig{options.outputDir, defaultFileMode, videoOutputOf(options.fileFormat)}, log)};
+    std::optional<ViolationStore> store{
+        ViolationStore::create(StoreConfig{options.outputDir, defaultFileMode}, log)};
     const JpegConfig config{size.width,  size.height, stride,
                             size.height, fullRange,   options.jpegQuality};
     std::optional<JpegEncoder> first;
@@ -208,21 +242,14 @@ EvidenceWorker::EvidenceWorker(EvidenceWorker&& other) noexcept = default;
 EvidenceWorker& EvidenceWorker::operator=(EvidenceWorker&& other) noexcept = default;
 EvidenceWorker::~EvidenceWorker() = default;
 
-void EvidenceWorker::run(EvidenceHub& hub) noexcept {
+void EvidenceWorker::run(EvidenceHub& hub, ClipInbox* clips) noexcept {
+    std::thread saving{[this, clips] { state->saveLoop(clips); }};
     EvidenceJob job;
-    while (true) {
-        const TakeResult result{hub.queue.takeFor(job, housekeepingPeriod)};
-        if (result == TakeResult::Closed) {
-            break;
-        }
-        if (result == TakeResult::Timeout) {
-            state->housekeeping(true);
-        } else if (job.kind == EvidenceKind::Images) {
-            state->saveImages(*hub.slots.at(job.slot));
-        } else {
-            state->saveClip(hub, job);
-        }
+    while (hub.queue.take(job)) {
+        state->encodeImages(*hub.slots.at(job.slot), clips);
     }
+    state->saves.close();
+    saving.join();
 }
 
 const EvidenceCounts& EvidenceWorker::counts() const noexcept {

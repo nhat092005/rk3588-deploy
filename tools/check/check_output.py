@@ -1,9 +1,10 @@
 """Check the files that probe_output or the application wrote.
 
 Reads one violation directory (original.jpg, marked.jpg, event.json and
-clip.h265 or clip.mp4). Both JPEGs have the size in event.json, the marked one
-differs from the original, the clip decodes with the same size, and the
-number of frames is printed. Exit code 0 when every check passes.
+clip.json, which names the video: <root>/clips/<day>/<time>.mp4). Both JPEGs
+have the size in event.json, the marked one differs from the original, the
+clip decodes with the same size and lasts until the violation, and the number
+of frames is printed. Exit code 0 when every check passes.
 Usage: check_output.py <violation directory> [--min-frames N]
 """
 
@@ -18,7 +19,6 @@ import cv2
 import numpy as np
 
 DEFAULT_MIN_FRAMES = 100
-CLIP_NAMES = ("clip.h265", "clip.mp4")
 
 
 def read_jpeg(path: Path) -> np.ndarray | None:
@@ -26,26 +26,30 @@ def read_jpeg(path: Path) -> np.ndarray | None:
     return cv2.imread(str(path))
 
 
-def find_clip(folder: Path) -> Path:
-    """Return the clip of the directory, in whichever format it was saved."""
-    for name in CLIP_NAMES:
-        if (folder / name).exists():
-            return folder / name
-    return folder / CLIP_NAMES[0]
+def find_clip(folder: Path) -> tuple[Path, float]:
+    """Return the clip of the directory and the second of the violation."""
+    link = folder / "clip.json"
+    if not link.exists():
+        return link, 0.0
+    info = json.loads(link.read_text())
+    return folder.parent.parent / info["file"], info["offset_seconds"]
 
 
-def count_clip(path: Path) -> tuple[int, tuple[int, int] | None]:
-    """Return the number of decodable frames and the (width, height)."""
+def count_clip(path: Path) -> tuple[int, tuple[int, int] | None, float]:
+    """Return the number of decodable frames, the (width, height), and the
+    time of the last frame in seconds."""
     capture = cv2.VideoCapture(str(path))
     count = 0
     size = None
+    last = 0.0
     while True:
         ok, frame = capture.read()
         if not ok:
             break
         size = (frame.shape[1], frame.shape[0])
         count += 1
-    return count, size
+        last = capture.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+    return count, size, last
 
 
 def main() -> int:
@@ -59,7 +63,8 @@ def main() -> int:
     width, height = info["image"]["width"], info["image"]["height"]
     original = read_jpeg(folder / "original.jpg")
     marked = read_jpeg(folder / "marked.jpg")
-    frames, clip_size = count_clip(find_clip(folder))
+    clip, offset = find_clip(folder)
+    frames, clip_size, last = count_clip(clip)
     same_size = (height, width)
     differs = False
     if original is not None and marked is not None:
@@ -73,6 +78,7 @@ def main() -> int:
         and marked.shape[:2] == same_size,
         "marked differs from original": differs,
         "clip has the event size": clip_size == (width, height),
+        "clip lasts until the violation": frames > 0 and last >= offset,
         enough: frames >= args.min_frames,
     }
     for name, passed in results.items():
