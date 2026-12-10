@@ -1,8 +1,12 @@
 #include "evidence_worker.h"
 
 #include <chrono>
+#include <condition_variable>
 #include <ctime>
+#include <deque>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -14,6 +18,11 @@ using Clock = std::chrono::steady_clock;
 constexpr int timePrecision{1};
 // How often the folder is read again and the limits are checked when nothing happens.
 constexpr std::chrono::hours housekeepingPeriod{1};
+// Frames with violations that wait in RAM for the disk, about 1.4 MB each. A stalled eMMC (seconds)
+// must not hold back the evidence slots, of which there are two: a violation that finds none is
+// lost when it ends first.
+constexpr std::size_t saveCapacity{64};
+
 double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
@@ -25,6 +34,42 @@ struct SaveJob {
     std::vector<std::uint8_t> original;
     std::vector<std::uint8_t> marked;
     double jpegMs{0.0};
+};
+
+// The jobs between the thread that encodes the images and the one that writes them. put() waits
+// while it is full, which the disk has to be stuck for seconds to reach.
+class SaveQueue {
+public:
+    void put(SaveJob job) {
+        std::unique_lock<std::mutex> lock{guard};
+        changed.wait(lock, [this] { return jobs.size() < saveCapacity; });
+        jobs.push_back(std::move(job));
+        changed.notify_all();
+    }
+
+    TakeResult takeFor(SaveJob& job, std::chrono::milliseconds timeout) {
+        std::unique_lock<std::mutex> lock{guard};
+        changed.wait_for(lock, timeout, [this] { return !jobs.empty() || finished; });
+        if (jobs.empty()) {
+            return finished ? TakeResult::Closed : TakeResult::Timeout;
+        }
+        job = std::move(jobs.front());
+        jobs.pop_front();
+        changed.notify_all();
+        return TakeResult::Item;
+    }
+
+    void close() {
+        const std::lock_guard<std::mutex> lock{guard};
+        finished = true;
+        changed.notify_all();
+    }
+
+private:
+    std::mutex guard;
+    std::condition_variable changed;
+    std::deque<SaveJob> jobs;
+    bool finished{false};
 };
 } // namespace
 
@@ -41,6 +86,7 @@ struct EvidenceWorker::State {
 
     void encodeImages(EvidenceSlot& slot, ClipInbox* clips);
     void save(const SaveJob& job, ClipInbox* clips);
+    void saveLoop(ClipInbox* clips);
 
     Logger log;
     // The size of the frame, of the images and of the boxes of the saved events.
@@ -53,6 +99,7 @@ struct EvidenceWorker::State {
     // Whether the last check found room on the volume. The check runs again before a refusal.
     bool roomLeft{true};
     EvidenceCounts counts;
+    SaveQueue saves;
 };
 
 // Applies the limits (and reads the folder again when asked) and notes whether there is room.
@@ -78,8 +125,8 @@ bool EvidenceWorker::State::hasRoom() {
     return roomLeft;
 }
 
-// The two JPEGs of an evidence slot (none when the images are off), then one stored violation
-// per event of the frame. The slot is free again as soon as the images are encoded. The clip thread
+// The two JPEGs of an evidence slot (none when the images are off), handed to the saving thread.
+// The slot is free again as soon as they are encoded: it never waits for the disk. The clip thread
 // is told first.
 void EvidenceWorker::State::encodeImages(EvidenceSlot& slot, ClipInbox* clips) {
     const Clock::time_point start{Clock::now()};
@@ -107,7 +154,7 @@ void EvidenceWorker::State::encodeImages(EvidenceSlot& slot, ClipInbox* clips) {
         return;
     }
     job.jpegMs = millisecondsSince(start);
-    save(job, clips);
+    saves.put(std::move(job));
 }
 
 // One stored violation per event of the frame, noted for the clip thread.
@@ -146,6 +193,22 @@ void EvidenceWorker::State::save(const SaveJob& job, ClipInbox* clips) {
     housekeeping(false);
 }
 
+// The saving thread: writes until the queue is closed and empty.
+void EvidenceWorker::State::saveLoop(ClipInbox* clips) {
+    SaveJob job;
+    while (true) {
+        const TakeResult result{saves.takeFor(job, housekeepingPeriod)};
+        if (result == TakeResult::Closed) {
+            break;
+        }
+        if (result == TakeResult::Timeout) {
+            housekeeping(true);
+        } else {
+            save(job, clips);
+        }
+    }
+}
+
 std::optional<EvidenceWorker> EvidenceWorker::create(const AppOptions& options, ImageSize size,
                                                      int stride, bool fullRange,
                                                      const Logger& log) {
@@ -180,18 +243,13 @@ EvidenceWorker& EvidenceWorker::operator=(EvidenceWorker&& other) noexcept = def
 EvidenceWorker::~EvidenceWorker() = default;
 
 void EvidenceWorker::run(EvidenceHub& hub, ClipInbox* clips) noexcept {
+    std::thread saving{[this, clips] { state->saveLoop(clips); }};
     EvidenceJob job;
-    while (true) {
-        const TakeResult result{hub.queue.takeFor(job, housekeepingPeriod)};
-        if (result == TakeResult::Closed) {
-            break;
-        }
-        if (result == TakeResult::Timeout) {
-            state->housekeeping(true);
-        } else {
-            state->encodeImages(*hub.slots.at(job.slot), clips);
-        }
+    while (hub.queue.take(job)) {
+        state->encodeImages(*hub.slots.at(job.slot), clips);
     }
+    state->saves.close();
+    saving.join();
 }
 
 const EvidenceCounts& EvidenceWorker::counts() const noexcept {

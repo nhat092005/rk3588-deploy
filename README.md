@@ -172,7 +172,7 @@ A full queue drops the frame and counts it. It never blocks the producer.
 | camera | V4L2 dequeue, RGA preprocess (scale and rotate in NV12 to the model size, then NV12 to RGB) |
 | NPU | Inference, decode, tracker, parts, rule |
 | writer | Upright copy, outlines, labels, H.265 |
-| evidence | 2 JPEGs, `event.json`, retention. Not started with `--violation false` |
+| evidence | 2 JPEGs; a second thread on the same core writes them, `event.json` and the retention, so a disk that stalls for seconds does not hold up the images (up to 64 frames wait in RAM, about 1.4 MB each). Not started with `--violation false` |
 | clip | The video around the violations, only with `--violation-clip true`. Never slows the evidence thread (`resource/config/README.md`, Violation clips) |
 | archive | Segment files, only with `--archive true` |
 | demo video | The file of a demo video, only with `--source demo` |

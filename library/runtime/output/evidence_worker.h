@@ -27,11 +27,12 @@ struct EvidenceCounts {
 
 /**
  * @brief The work of the evidence thread: for each request of the hub's queue, encode the two
- *        images of the violations as JPEGs (unless --violation-image is false), store them and tell
- *        the clip thread. It also keeps the folder within its limits (ViolationRetention): at the
- *        start, after every stored violation, and once an hour. It runs in the thread that calls
- *        run(); the disk and the JPEG encoder are slow, so the frame threads never wait for it.
- *        Move-only through its members.
+ *        images of the violations as JPEGs (unless --violation-image is false), which frees the
+ * slot, and hand them to a saving thread, which stores them and tells the clip thread. The images
+ *        wait in RAM when the disk stalls, so a slow disk does not lose a violation. It also keeps
+ * the folder within its limits (ViolationRetention): at the start, after every stored violation,
+ * and once an hour. It runs in the thread that calls run(); the disk and the JPEG encoder are slow,
+ * so the frame threads never wait for it. Move-only through its members.
  */
 class EvidenceWorker {
 public:
@@ -57,7 +58,7 @@ public:
     ~EvidenceWorker();
 
     /**
-     * @brief Serves the hub's queue until it is closed and empty.
+     * @brief Serves the hub's queue until it is closed and empty and everything is stored.
      * @param hub The hub that the writer thread fills.
      * @param clips Where every stored violation is noted for the clip thread, null for no clips.
      */
