@@ -203,6 +203,19 @@ void checkLayout(Check& check, const fs::path& root, const Logger& log) {
                      contains(json, "\"start_seconds\": 12.500") &&
                      contains(json, "\"reported_seconds\": 13.500"),
                  "event.json: times");
+    check.expect(contains(json, "\"clock_synchronized\": true") &&
+                     !clockWasUnsynchronized(directory.string()),
+                 "event.json: the clock was synchronized");
+    ViolationRecord unsure{recordOf(eventOf(secondTrack, false, true), images, true, wallTime())};
+    unsure.clockSynchronized = false;
+    const std::optional<std::string> unsureSaved{store->save(unsure)};
+    check.expect(unsureSaved &&
+                     contains(readText(fs::path{*unsureSaved} / "event.json"),
+                              "\"clock_synchronized\": false") &&
+                     clockWasUnsynchronized(*unsureSaved),
+                 "event.json: the clock was not synchronized");
+    check.expect(!clockWasUnsynchronized((root / "missing").string()),
+                 "a violation that cannot be read says nothing about its clock");
     check.expect(contains(json, "\"repeat_of\": null"), "event.json: a first report");
     ViolationRecord repeat{recordOf(eventOf(secondTrack, true, false), images, true, wallTime())};
     repeat.repeatOf = "2026-11-16/101530_id12_NoHelmet";

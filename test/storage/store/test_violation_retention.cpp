@@ -201,6 +201,39 @@ void checkAge(Check& check, const fs::path& root, const Logger& log) {
     check.expect(retention->count() == two && retention->removedCount() == two, "the counts");
 }
 
+// What the store writes when the clock was not synchronized.
+void markUnsynchronized(const fs::path& violation) {
+    std::ofstream{violation / "event.json"} << "{\n  \"clock_synchronized\": false,\n}\n";
+}
+
+// The age of a violation of an unsynchronized clock is not known: only the space removes it.
+void checkUnknownAge(Check& check, const fs::path& root, const Logger& log) {
+    const fs::path unsure{makeViolation(root, "2026-01-01", "100000_id1_NoHelmet", smallViolation)};
+    markUnsynchronized(unsure);
+    const fs::path old{makeViolation(root, "2026-10-01", "100000_id2_NoHelmet", smallViolation)};
+    const std::string text{root.string()};
+    std::optional<ViolationRetention> retention{
+        ViolationRetention::create(configFor(text, unlimited, thirtyDays, 0), log)};
+    if (!retention) {
+        check.expect(false, "created for the unknown age");
+        return;
+    }
+    const fs::path added{makeViolation(root, "2026-01-02", "100000_id3_NoVest", smallViolation)};
+    markUnsynchronized(added);
+    retention->add(added.string());
+    check.expect(retention->enforce(std::nullopt) && fs::exists(old) && retention->count() == three,
+                 "without a known time the age removes nothing");
+    check.expect(retention->enforce(nowTime()), "there is room");
+    check.expect(fs::exists(unsure) && fs::exists(added),
+                 "a violation of an unsynchronized clock outlives the days");
+    check.expect(!fs::exists(old), "one behind it in the order still goes");
+    check.expect(retention->count() == two && retention->removedCount() == 1, "its counts");
+    std::optional<ViolationRetention> small{
+        ViolationRetention::create(configFor(text, limitOfOneAndHalf, thirtyDays, 0), log)};
+    check.expect(small && small->enforce(nowTime()) && !fs::exists(unsure) && fs::exists(added),
+                 "the bytes remove it");
+}
+
 void checkBytes(Check& check, const fs::path& root, const Logger& log) {
     const fs::path first{makeViolation(root, "2026-11-15", "100000_id1_NoHelmet", smallViolation)};
     const fs::path second{makeViolation(root, "2026-11-16", "100000_id2_NoHelmet", smallViolation)};
@@ -272,7 +305,7 @@ void checkFreeSpace(Check& check, const fs::path& root, const Logger& log) {
     }
     std::optional<ViolationRetention> never{
         ViolationRetention::create(configFor(text, unlimited, thirtyDays, unlimited), log)};
-    check.expect(never && !never->enforce(nowTime()),
+    check.expect(never && !never->enforce(std::nullopt),
                  "no room when the volume cannot give the free space");
     check.expect(never && never->count() == 0, "every violation was removed trying");
     check.expect(!fs::exists(first) && !fs::exists(second), "their directories are gone");
@@ -309,6 +342,7 @@ int main() {
     Check check{report};
     withRoot(check, log, checkScan);
     withRoot(check, log, checkAge);
+    withRoot(check, log, checkUnknownAge);
     withRoot(check, log, checkBytes);
     withRoot(check, log, checkAddedViolations);
     withRoot(check, log, checkClipFolder);

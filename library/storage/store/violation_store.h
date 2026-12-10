@@ -52,6 +52,8 @@ struct ViolationRecord {
     ViolationEvent event;
     /** Wall-clock time of the event. It names the day directory and the event directory. */
     std::time_t wallTime{0};
+    /** Whether the clock was synchronized (NTP) then. false: wallTime may be wrong. */
+    bool clockSynchronized{true};
     /** Width and height in pixels of the frame that the box refers to, both above 0, also when
      *  there is no image. */
     int imageWidth{0};
@@ -64,6 +66,14 @@ struct ViolationRecord {
      *  root, when this one is a later report of it. Empty for a first report. */
     std::string repeatOf;
 };
+
+/**
+ * @brief Whether the `event.json` of a stored violation says that the clock was not synchronized,
+ *        so that the time in its name may be wrong.
+ * @param directory The directory of the violation.
+ * @return false also when the file cannot be read or does not say it.
+ */
+bool clockWasUnsynchronized(const std::string& directory);
 
 /**
  * @brief Writes a violation to disk, one directory per violation:

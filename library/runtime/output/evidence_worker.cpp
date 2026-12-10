@@ -6,11 +6,13 @@
 #include <deque>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
 #include <vector>
 
+#include "clock_state.h"
 #include "violation_retention.h"
 
 namespace {
@@ -34,6 +36,7 @@ double millisecondsSince(Clock::time_point start) {
 struct SaveJob {
     std::vector<ViolationEvent> events;
     std::time_t wallTime{0};
+    bool clockSynchronized{true};
     std::vector<std::uint8_t> original;
     std::vector<std::uint8_t> marked;
     double jpegMs{0.0};
@@ -121,7 +124,11 @@ void EvidenceWorker::State::housekeeping(bool rescan) {
         retention.rescan();
     }
     const bool before{roomLeft};
-    roomLeft = retention.enforce(std::time(nullptr));
+    std::optional<std::time_t> now;
+    if (clockSynchronized()) {
+        now = std::time(nullptr);
+    }
+    roomLeft = retention.enforce(now);
     counts.violationsRemoved.store(static_cast<std::int64_t>(retention.removedCount()));
     if (!roomLeft && before) {
         log.error("the volume has no room for evidence, nothing is written until it has");
@@ -150,6 +157,7 @@ void EvidenceWorker::State::encodeImages(EvidenceSlot& slot, ClipInbox* clips) {
     SaveJob job;
     job.events.assign(slot.events.data(), slot.events.data() + slot.eventCount);
     job.wallTime = slot.wallTime;
+    job.clockSynchronized = slot.clockSynchronized;
     bool encoded{true};
     if (originalJpeg && markedJpeg && slot.original && slot.marked) {
         const std::optional<std::size_t> original{originalJpeg->encode(slot.original->source)};
@@ -201,6 +209,7 @@ void EvidenceWorker::State::save(const SaveJob& job, ClipInbox* clips) {
         ViolationRecord record;
         record.event = event;
         record.wallTime = job.wallTime;
+        record.clockSynchronized = job.clockSynchronized;
         record.imageWidth = size.width;
         record.imageHeight = size.height;
         record.original = StoredBytes{job.original.data(), job.original.size()};
@@ -272,6 +281,9 @@ std::optional<EvidenceWorker> EvidenceWorker::create(const AppOptions& options, 
     auto state{std::make_unique<State>(log, size, std::move(*store), std::move(first),
                                        std::move(second), std::move(*retention))};
     state->housekeeping(false);
+    if (!clockSynchronized()) {
+        log.warn("the clock is not synchronized (NTP), the times of the violations may be wrong");
+    }
     return std::optional<EvidenceWorker>{EvidenceWorker{std::move(state)}};
 }
 
