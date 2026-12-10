@@ -1,11 +1,15 @@
 #include "logger.h"
 
+#include <atomic>
 #include <cerrno>
 #include <charconv>
+#include <csignal>
 #include <cstring>
 #include <ctime>
 #include <system_error>
 
+#include <semaphore.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 namespace {
@@ -20,6 +24,7 @@ constexpr std::size_t errnoTextCapacity{128};
 constexpr std::size_t timestampCapacity{32};
 constexpr int tmYearBase{1900};
 constexpr long nanosPerMilli{1'000'000};
+constexpr int writerNice{10};
 
 unsigned long long nonNegative(long long value) noexcept {
     return value < 0 ? 0ULL : static_cast<unsigned long long>(value);
@@ -95,6 +100,133 @@ void writeAll(int descriptor, std::string_view text) noexcept {
         } else if (written == 0 || errno != EINTR) {
             return;
         }
+    }
+}
+
+// One place of the queue. `turn` says whose it is, for the n-th time round the ring: 2n, a thread
+// that logs may fill it; 2n + 1, the writer thread may write it.
+struct QueuedLine {
+    std::atomic<std::size_t> turn{0};
+    LogLine line;
+    int descriptor{STDOUT_FILENO};
+    // Lines dropped just before this one.
+    std::size_t droppedBefore{0};
+};
+
+// The queue of the LogWriterThread: a ring without a lock, so that a thread that logs never waits
+// for the writer thread, which runs at a lower priority (the scheme of rigtorp/MPMCQueue, with
+// one reader). Nothing is allocated. Never destroyed: a line may be logged at any time.
+struct LogQueue {
+    LogQueue() noexcept {
+        (void)sem_init(&ready, 0, 0);
+    }
+
+    std::array<QueuedLine, LogWriterThread::queueLines> lines{};
+    // The next place to fill.
+    std::atomic<std::size_t> head{0};
+    // The next place to write. Only the writer thread touches it.
+    std::size_t tail{0};
+    // Dropped since the last queued line.
+    std::atomic<std::size_t> dropped{0};
+    // Lines go to the queue.
+    std::atomic<bool> active{false};
+    // Threads that are putting a line in the queue.
+    std::atomic<std::size_t> pushing{0};
+    // No more lines come: the writer thread ends once the queue is empty.
+    std::atomic<bool> stopping{false};
+    // Posted for every queued line. sem_post() does not wait.
+    sem_t ready{};
+};
+
+LogQueue& logQueue() noexcept {
+    static LogQueue queue;
+    return queue;
+}
+
+// Puts the line in the queue, or counts it as dropped when the queue is full.
+void pushLine(LogQueue& queue, const LogLine& line, int descriptor) noexcept {
+    std::size_t place{queue.head.load(std::memory_order_acquire)};
+    while (true) {
+        QueuedLine& slot{queue.lines.at(place % queue.lines.size())};
+        const std::size_t round{place / queue.lines.size()};
+        if (slot.turn.load(std::memory_order_acquire) == round * 2) {
+            // On a failure another thread took the place, and `place` is now the next one.
+            if (queue.head.compare_exchange_strong(place, place + 1)) {
+                slot.line = line;
+                slot.descriptor = descriptor;
+                slot.droppedBefore = queue.dropped.exchange(0);
+                slot.turn.store((round * 2) + 1, std::memory_order_release);
+                (void)sem_post(&queue.ready);
+                return;
+            }
+            continue;
+        }
+        const std::size_t latest{queue.head.load(std::memory_order_acquire)};
+        if (latest == place) {
+            queue.dropped.fetch_add(1);
+            return;
+        }
+        place = latest;
+    }
+}
+
+// Queues the line, or drops it when the queue is full. False when no LogWriterThread runs.
+bool queueLine(const LogLine& line, int descriptor) noexcept {
+    LogQueue& queue{logQueue()};
+    // Counted before `active` is read: ~LogWriterThread clears `active`, then waits for the count
+    // to be 0, so it sees either this thread or no line of it.
+    queue.pushing.fetch_add(1);
+    const bool queued{queue.active.load()};
+    if (queued) {
+        pushLine(queue, line, descriptor);
+    }
+    queue.pushing.fetch_sub(1);
+    return queued;
+}
+
+// Without the time: localtime_r() takes a lock of the C library that the threads that log take too.
+void writeDropped(std::size_t dropped) noexcept {
+    LogLine line{};
+    line.append(levelColor(LogLevel::Warn));
+    line.append(levelLetter(LogLevel::Warn));
+    line.append(" LOG: ");
+    line.append(dropped);
+    line.append(" log lines dropped, the queue was full");
+    line.append(colorReset);
+    line.append('\n');
+    writeAll(STDERR_FILENO, line.text());
+}
+
+// The writer thread: writes the queued lines in order until the destructor asks it to stop and the
+// queue is empty. Signals go to the other threads; the pipeline threads come first on the CPU.
+void writeQueued() noexcept {
+    sigset_t all{};
+    (void)sigfillset(&all);
+    (void)pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), writerNice);
+    LogQueue& queue{logQueue()};
+    bool last{false};
+    while (!last) {
+        (void)sem_wait(&queue.ready);
+        // Read before the lines: after a stop no line is added, so this pass takes them all.
+        last = queue.stopping.load();
+        while (true) {
+            QueuedLine& slot{queue.lines.at(queue.tail % queue.lines.size())};
+            const std::size_t round{queue.tail / queue.lines.size()};
+            if (slot.turn.load(std::memory_order_acquire) != (round * 2) + 1) {
+                break;
+            }
+            if (slot.droppedBefore > 0) {
+                writeDropped(slot.droppedBefore);
+            }
+            writeAll(slot.descriptor, slot.line.text());
+            slot.turn.store((round * 2) + 2, std::memory_order_release);
+            ++queue.tail;
+        }
+    }
+    const std::size_t dropped{queue.dropped.exchange(0)};
+    if (dropped > 0) {
+        writeDropped(dropped);
     }
 }
 } // namespace
@@ -195,5 +327,34 @@ void Logger::beginLine(LogLine& line, LogLevel lineLevel) const noexcept {
 void Logger::endLine(LogLine& line, LogLevel lineLevel) noexcept {
     line.append(colorReset);
     line.append('\n');
-    writeAll(lineLevel <= LogLevel::Warn ? STDERR_FILENO : STDOUT_FILENO, line.text());
+    const int descriptor{lineLevel <= LogLevel::Warn ? STDERR_FILENO : STDOUT_FILENO};
+    if (!queueLine(line, descriptor)) {
+        writeAll(descriptor, line.text());
+    }
+}
+
+LogWriterThread::LogWriterThread(const Logger& log) {
+    LogQueue& queue{logQueue()};
+    if (queue.active.exchange(true)) {
+        log.warn("a LogWriterThread already runs: this one does nothing");
+        return;
+    }
+    // Before the thread starts: it is still true after a previous LogWriterThread.
+    queue.stopping.store(false);
+    worker = std::thread{writeQueued};
+}
+
+LogWriterThread::~LogWriterThread() {
+    if (!worker.joinable()) {
+        return;
+    }
+    LogQueue& queue{logQueue()};
+    queue.active.store(false);
+    // From here the lines are written by the threads that log. Let those in queueLine() finish.
+    while (queue.pushing.load() > 0) {
+        std::this_thread::yield();
+    }
+    queue.stopping.store(true);
+    (void)sem_post(&queue.ready);
+    worker.join();
 }
