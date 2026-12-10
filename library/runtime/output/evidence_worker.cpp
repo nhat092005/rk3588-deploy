@@ -4,6 +4,7 @@
 #include <condition_variable>
 #include <ctime>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -22,6 +23,8 @@ constexpr std::chrono::hours housekeepingPeriod{1};
 // must not hold back the evidence slots, of which there are two: a violation that finds none is
 // lost when it ends first.
 constexpr std::size_t saveCapacity{64};
+// Incidents whose first report is remembered, for the reports that repeat it.
+constexpr std::size_t incidentCapacity{128};
 
 double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
@@ -34,6 +37,12 @@ struct SaveJob {
     std::vector<std::uint8_t> original;
     std::vector<std::uint8_t> marked;
     double jpegMs{0.0};
+};
+
+// The first stored report of an incident: its directory below the root of the violations.
+struct FirstReport {
+    int incident{0};
+    std::string directory;
 };
 
 // The jobs between the thread that encodes the images and the one that writes them. put() waits
@@ -87,6 +96,8 @@ struct EvidenceWorker::State {
     void encodeImages(EvidenceSlot& slot, ClipInbox* clips);
     void save(const SaveJob& job, ClipInbox* clips);
     void saveLoop(ClipInbox* clips);
+    std::string firstReportOf(int incident) const;
+    void rememberFirst(int incident, const std::string& directory);
 
     Logger log;
     // The size of the frame, of the images and of the boxes of the saved events.
@@ -100,6 +111,8 @@ struct EvidenceWorker::State {
     bool roomLeft{true};
     EvidenceCounts counts;
     SaveQueue saves;
+    // Saving thread only.
+    std::deque<FirstReport> firstReports;
 };
 
 // Applies the limits (and reads the folder again when asked) and notes whether there is room.
@@ -157,6 +170,26 @@ void EvidenceWorker::State::encodeImages(EvidenceSlot& slot, ClipInbox* clips) {
     saves.put(std::move(job));
 }
 
+// The directory of the first stored report of the incident, empty when there is none.
+std::string EvidenceWorker::State::firstReportOf(int incident) const {
+    for (const FirstReport& first : firstReports) {
+        if (first.incident == incident) {
+            return first.directory;
+        }
+    }
+    return {};
+}
+
+// Keeps the last two parts of the directory, the day and the name.
+void EvidenceWorker::State::rememberFirst(int incident, const std::string& directory) {
+    const std::filesystem::path path{directory};
+    firstReports.push_back(
+        FirstReport{incident, (path.parent_path().filename() / path.filename()).string()});
+    if (firstReports.size() > incidentCapacity) {
+        firstReports.pop_front();
+    }
+}
+
 // One stored violation per event of the frame, noted for the clip thread.
 void EvidenceWorker::State::save(const SaveJob& job, ClipInbox* clips) {
     if (!hasRoom()) {
@@ -172,22 +205,28 @@ void EvidenceWorker::State::save(const SaveJob& job, ClipInbox* clips) {
         record.imageHeight = size.height;
         record.original = StoredBytes{job.original.data(), job.original.size()};
         record.marked = StoredBytes{job.marked.data(), job.marked.size()};
+        record.repeatOf = firstReportOf(event.incident);
         const std::optional<std::string> directory{store.save(record)};
         if (!directory) {
             counts.violationsFailed.fetch_add(1);
             continue;
         }
         retention.add(*directory);
+        // An event without an incident (0) repeats nothing.
+        if (record.repeatOf.empty() && event.incident > 0) {
+            rememberFirst(event.incident, *directory);
+        }
         // A full inbox counts what it refuses: the violation is whole, it has no clip.
         if (clips != nullptr) {
             (void)clips->put(SavedViolation{*directory, event.nowSeconds});
         }
         counts.violationsSaved.fetch_add(1);
+        const std::string repeat{record.repeatOf.empty() ? "" : ", repeat of " + record.repeatOf};
         if (job.original.empty()) {
-            log.info("violation saved ", *directory, " (no images)");
+            log.info("violation saved ", *directory, " (no images)", repeat);
         } else {
             log.info("violation saved ", *directory, " (jpeg x2 ", Fixed{job.jpegMs, timePrecision},
-                     " ms)");
+                     " ms)", repeat);
         }
     }
     housekeeping(false);

@@ -14,6 +14,7 @@
 #include "rotation.h"
 #include "segment_writer.h"
 #include "demo_video_writer.h"
+#include "incident_link.h"
 #include "stream_worker.h"
 #include "video_encoder.h"
 #include "violation_retention.h"
@@ -33,6 +34,8 @@ constexpr double maxClipPostSeconds{60.0};
 /** @brief Free space that the volume keeps from the clips on top of what it keeps from the
  *         violations, so that a clip goes before a violation does. */
 constexpr double clipFloorMarginGb{1.0};
+/** @brief Longest time accepted between two tracks of one person (IncidentLink). */
+constexpr double maxLinkSeconds{60.0};
 /** @brief Longest segment accepted, in seconds. */
 constexpr double maxSegmentSeconds{3600.0};
 /** @brief Largest storage limit and age accepted. */
@@ -109,12 +112,15 @@ struct AppOptions {
      *  count of the model must match (checked when the model is loaded). */
     ClassMap classes{defaultClassMap()};
     /** Violation rule: seconds before a violation is reported, seconds of break that do not end
-     *  it, seconds after a report in which the same person is not reported again, and the lowest
-     *  confidence of a head or body box (Helmet, NoHelmet, Vest, NoVest...) to be seen by
-     *  PartState and drawn. */
+     *  it, seconds after a report in which the same person is not reported again, how long a
+     *  reported person is lost at most (0: off) and how much the boxes overlap at least (IoU)
+     *  when a new track is taken for that person (IncidentLink), and the lowest confidence of a
+     * head or body box (Helmet, NoHelmet, Vest, NoVest...) to be seen by PartState and drawn. */
     double holdSeconds{defaultHoldSeconds};
     double gapSeconds{defaultGapSeconds};
     double cooldownSeconds{defaultCooldownSeconds};
+    double linkSeconds{defaultLinkSeconds};
+    double linkOverlap{defaultLinkOverlap};
     float minConfidence{defaultPartConfidence};
     /** Seconds of video before and after a violation in its clip, at least one above 0 while the
      *  clip is on. */
@@ -192,7 +198,8 @@ struct ParseResult {
  * value), `--config <file>` to read another config file (it must exist), and `--help`. The flags:
  * --source (camera or demo), --camera-node, --camera-width, --camera-height, --camera-rotation,
  * --demo-path, --demo-output-dir, --demo-min-free-gb, --model, --hold-seconds, --gap-seconds,
- * --cooldown-seconds, --min-confidence, --video-kbps, --jpeg-quality, --file-format (h265 or mp4),
+ * --cooldown-seconds, --link-seconds, --link-overlap, --min-confidence, --video-kbps,
+ * --jpeg-quality, --file-format (h265 or mp4),
  * --violation (true or false), --violation-output-dir, --max-storage-gb, --keep-days,
  * --violation-min-free-gb,
  * --violation-image (true or false), --violation-clip (true or false),

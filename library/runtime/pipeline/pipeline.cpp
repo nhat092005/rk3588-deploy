@@ -259,6 +259,8 @@ std::optional<Logic> makeLogic(const AppOptions& options, const NpuInfer& npu, c
     ruleConfig.holdSeconds = options.holdSeconds;
     ruleConfig.gapSeconds = options.gapSeconds;
     ruleConfig.cooldownSeconds = options.cooldownSeconds;
+    ruleConfig.linkSeconds = options.linkSeconds;
+    ruleConfig.linkOverlap = options.linkOverlap;
     PartStateConfig partConfig;
     partConfig.headClasses = classes.helmet;
     partConfig.headClasses.insert(partConfig.headClasses.end(), classes.noHelmet.begin(),
@@ -699,7 +701,7 @@ void logEvents(const PipelineState& state, const std::vector<ViolationEvent>& ev
         }
         state.log.warn("violation track ", event.trackId, " noHelmet ", event.noHelmet, " noVest ",
                        event.noVest, " from ", Fixed{event.startSeconds, timePrecision}, " s to ",
-                       Fixed{event.nowSeconds, timePrecision}, " s");
+                       Fixed{event.nowSeconds, timePrecision}, " s, incident ", event.incident);
     }
 }
 

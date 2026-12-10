@@ -203,6 +203,13 @@ void checkLayout(Check& check, const fs::path& root, const Logger& log) {
                      contains(json, "\"start_seconds\": 12.500") &&
                      contains(json, "\"reported_seconds\": 13.500"),
                  "event.json: times");
+    check.expect(contains(json, "\"repeat_of\": null"), "event.json: a first report");
+    ViolationRecord repeat{recordOf(eventOf(secondTrack, true, false), images, true, wallTime())};
+    repeat.repeatOf = "2026-11-16/101530_id12_NoHelmet";
+    const std::optional<std::string> later{store->save(repeat)};
+    check.expect(later && contains(readText(fs::path{*later} / "event.json"),
+                                   "\"repeat_of\": \"2026-11-16/101530_id12_NoHelmet\""),
+                 "event.json: a later report of an incident names the first one");
     check.expect(contains(json, "\"image\": {\"width\": 3840, \"height\": 2160}") &&
                      contains(json, "\"left\": 100.0, \"top\": 200.0, \"right\": 300.0, "
                                     "\"bottom\": 800.0") &&
