@@ -7,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -37,8 +38,13 @@ constexpr int firstHdHeight{720};
 constexpr double fallbackFps{30.0};
 // Frames decoded ahead of the one that is released next. Each one holds a decoder buffer.
 constexpr std::size_t lookahead{2};
-// The thread that decodes is a small core: the pipeline keeps the big ones.
+// The threads that read and decode are on a small core: the pipeline keeps the big ones.
 constexpr int feederCpu{2};
+// Packets read ahead of the decoder: a read of the file that waits for the disk (measured on the
+// board: up to 1.3 s while a clip is written to the eMMC) does not stop the frames. ffplay reads
+// ahead 1 s (MIN_FRAMES, MAX_QUEUE_SIZE in fftools/ffplay.c); 1 s is less than the stall here.
+constexpr double readAheadSeconds{3.0};
+constexpr std::size_t readAheadMaxBytes{33'554'432}; // 32 MiB
 constexpr std::size_t nv12Numerator{3};
 constexpr std::size_t nv12Denominator{2};
 constexpr std::size_t maxMessage{128};
@@ -102,7 +108,8 @@ struct Decoded {
 };
 
 enum class Pump : std::uint8_t { Progress, Idle, Done, Error };
-enum class Next : std::uint8_t { Packet, End, Error };
+// Wait: no packet read yet, try again later.
+enum class Next : std::uint8_t { Packet, Wait, End, Error };
 } // namespace
 
 struct FileSource::State {
@@ -119,7 +126,9 @@ struct FileSource::State {
     bool openDecoder();
     bool configure(MppFrame frame);
     void handleFrame(MppFrame frame);
-    Next nextPacket();
+    Next readPacket();
+    void read();
+    Next takePacket();
     bool putPacket(const AVPacket& packet);
     bool putEnd();
     Pump pump();
@@ -137,6 +146,8 @@ struct FileSource::State {
     std::unique_ptr<AVFormatContext, FormatCloser> container;
     std::unique_ptr<AVBSFContext, FilterFree> filter;
     std::unique_ptr<AVPacket, PacketFree> demuxed;
+    std::unique_ptr<AVPacket, PacketFree> converted;
+    // The packet that the decoder has not taken yet.
     std::unique_ptr<AVPacket, PacketFree> filtered;
     int videoIndex{-1};
     double timeBase{0.0};
@@ -148,9 +159,18 @@ struct FileSource::State {
     std::vector<DmaBuf> buffers;
     CameraFormat format;
     bool configured{false};
+    // The packets read ahead, between the thread that reads and the one that decodes.
+    std::mutex packetMutex;
+    std::condition_variable packetWake;
+    std::deque<std::unique_ptr<AVPacket, PacketFree>> packets;
+    std::size_t packetBytes{0};
+    std::size_t maxPackets{1};
+    bool readEnded{false};
+    bool readFailed{false};
+    bool stopReading{false};
+    std::thread reader;
     // Only the thread that decodes touches these (after open() returns).
     bool havePending{false};
-    bool flushed{false};
     bool endSent{false};
     bool gotEnd{false};
     std::deque<Decoded> decoded;
@@ -244,8 +264,9 @@ bool FileSource::State::openContainer(const std::string& path) {
         return false;
     }
     demuxed.reset(av_packet_alloc());
+    converted.reset(av_packet_alloc());
     filtered.reset(av_packet_alloc());
-    if (!demuxed || !filtered) {
+    if (!demuxed || !converted || !filtered) {
         log.error("av_packet_alloc failed");
         return false;
     }
@@ -398,15 +419,11 @@ void FileSource::State::handleFrame(MppFrame frame) {
     decoded.push_back(Decoded{slot, mpp_frame_get_errinfo(frame) != 0, dueOf(pts)});
 }
 
-// Gets the next packet of the video in Annex-B form into `filtered`, reading the file as needed.
-Next FileSource::State::nextPacket() {
+// Reads the next packet of the video in Annex-B form into `converted`. Only the thread that reads.
+Next FileSource::State::readPacket() {
     while (true) {
-        if (havePending) {
-            return Next::Packet;
-        }
-        int code{av_bsf_receive_packet(filter.get(), filtered.get())};
+        int code{av_bsf_receive_packet(filter.get(), converted.get())};
         if (code == 0) {
-            havePending = true;
             return Next::Packet;
         }
         if (code == AVERROR_EOF) {
@@ -419,7 +436,6 @@ Next FileSource::State::nextPacket() {
         code = av_read_frame(container.get(), demuxed.get());
         if (code == AVERROR_EOF) {
             code = av_bsf_send_packet(filter.get(), nullptr);
-            flushed = true;
         } else if (code >= 0) {
             if (demuxed->stream_index != videoIndex) {
                 av_packet_unref(demuxed.get());
@@ -432,6 +448,67 @@ Next FileSource::State::nextPacket() {
             return Next::Error;
         }
     }
+}
+
+// The thread that reads: keeps up to readAheadSeconds of packets (at most readAheadMaxBytes)
+// ahead of the decoder, until the end of the file, an error or shutdown().
+void FileSource::State::read() {
+    if (!pinThreadToCpu(feederCpu)) {
+        log.warn("could not pin the reading thread to CPU ", feederCpu);
+    }
+    while (true) {
+        {
+            std::unique_lock<std::mutex> lock{packetMutex};
+            packetWake.wait(lock, [this] {
+                return stopReading ||
+                       (packets.size() < maxPackets && packetBytes < readAheadMaxBytes);
+            });
+            if (stopReading) {
+                return;
+            }
+        }
+        const Next next{readPacket()};
+        std::unique_ptr<AVPacket, PacketFree> packet;
+        if (next == Next::Packet) {
+            packet.reset(av_packet_alloc());
+            if (!packet) {
+                fail("av_packet_alloc failed");
+            } else {
+                av_packet_move_ref(packet.get(), converted.get());
+            }
+        }
+        const std::lock_guard<std::mutex> lock{packetMutex};
+        if (packet) {
+            packetBytes += static_cast<std::size_t>(packet->size);
+            packets.push_back(std::move(packet));
+            continue;
+        }
+        readEnded = next == Next::End;
+        readFailed = !readEnded;
+        return;
+    }
+}
+
+// Moves the oldest packet read ahead into `filtered`, unless one is still pending there.
+Next FileSource::State::takePacket() {
+    if (havePending) {
+        return Next::Packet;
+    }
+    {
+        const std::lock_guard<std::mutex> lock{packetMutex};
+        if (packets.empty()) {
+            if (readFailed) {
+                return Next::Error;
+            }
+            return readEnded ? Next::End : Next::Wait;
+        }
+        av_packet_move_ref(filtered.get(), packets.front().get());
+        packets.pop_front();
+        packetBytes -= static_cast<std::size_t>(filtered->size);
+    }
+    packetWake.notify_one();
+    havePending = true;
+    return Next::Packet;
 }
 
 // Hands a packet to the decoder. false when the decoder is full: try again later.
@@ -468,9 +545,12 @@ Pump FileSource::State::pump() {
     if (endSent) {
         return Pump::Idle;
     }
-    const Next next{nextPacket()};
+    const Next next{takePacket()};
     if (next == Next::Error) {
         return Pump::Error;
+    }
+    if (next == Next::Wait) {
+        return Pump::Idle;
     }
     if (next == Next::Packet) {
         if (!putPacket(*filtered)) {
@@ -575,8 +655,17 @@ bool FileSource::State::shutdown() noexcept {
         closing = true;
     }
     wake.notify_all();
+    {
+        const std::lock_guard<std::mutex> lock{packetMutex};
+        stopReading = true;
+    }
+    packetWake.notify_all();
     if (feeder.joinable()) {
         feeder.join();
+    }
+    // It may finish a read of the disk first.
+    if (reader.joinable()) {
+        reader.join();
     }
     bool ok{true};
     {
@@ -610,6 +699,9 @@ std::unique_ptr<FileSource> FileSource::open(const std::string& path, const Logg
     if (!state->openContainer(path) || !state->openDecoder()) {
         return nullptr;
     }
+    state->maxPackets = static_cast<std::size_t>(std::ceil(readAheadSeconds / state->frameSeconds));
+    State* const raw{state.get()};
+    raw->reader = std::thread{[raw] { raw->read(); }};
     // Read ahead until the decoder reports the picture, which configures the buffers.
     const Clock::time_point deadline{Clock::now() + openTimeout};
     while (!state->configured) {
@@ -630,7 +722,6 @@ std::unique_ptr<FileSource> FileSource::open(const std::string& path, const Logg
             return nullptr;
         }
     }
-    State* const raw{state.get()};
     raw->feeder = std::thread{[raw] { raw->run(); }};
     return std::unique_ptr<FileSource>{new FileSource{std::move(state)}};
 }
