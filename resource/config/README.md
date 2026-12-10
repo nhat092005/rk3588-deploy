@@ -117,10 +117,22 @@ A size that breaks a rule stops the app before it opens the camera, and the log 
 | default | `event.json`, `original.jpg`, `marked.jpg` |
 | `output.violation.clip.enabled` true | also `clip.json`, which names the video (Violation clips) |
 | `output.violation.image` false | no JPEG, no copy of the frame, no JPEG encoder |
-| both false | `event.json` alone (time, kind, box, `repeat_of`) |
+| both false | `event.json` alone (time, `clock_synchronized`, kind, box, `repeat_of`) |
 | `output.violation.enabled` false | nothing is stored and `output_dir` need not exist. The rule and the boxes in the video go on, so the stream and the archive still show who violates |
 
 `image` and `clip` do nothing while `output.violation.enabled` is false.
+
+## Clock
+
+The times come from the clock of the board. `event.json` says whether NTP kept it right:
+
+```json
+"clock_synchronized": true
+```
+
+- `false`: the time of the violation, in `event.json` and in the name of its folder, may be wrong. The app does not wait for the clock, so no violation is missed, and it says so in the log at the start.
+- It is the answer of `timedatectl` ("System clock synchronized"). Without a network it turns `false` about 9 hours after the last answer of NTP, when the clock is still close.
+- The age (`output.violation.keep_days`) does not remove such a violation, and removes none while the clock is not synchronized: a wrong clock could remove everything. Only the space does (`max_storage_gb`, `min_free_gb`), so on a site without a network `keep_days` does nothing. The archive and the clips go by the name of the file and the clock as it is.
 
 ## Repeat reports
 

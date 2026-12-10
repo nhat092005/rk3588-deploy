@@ -43,6 +43,8 @@ struct EvidenceSlot {
     std::array<ViolationEvent, maxEventsPerFrame> events{};
     std::size_t eventCount{0};
     std::time_t wallTime{0};
+    /** Whether the clock was synchronized at wallTime. */
+    bool clockSynchronized{true};
     /** Set by the writer thread when it fills the slot, cleared by the evidence thread. */
     std::atomic<bool> busy{false};
 };

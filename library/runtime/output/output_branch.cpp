@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "clock_state.h"
 #include "rga_labels.h"
 #include "rga_overlay.h"
 #include "video_encoder.h"
@@ -199,6 +200,8 @@ EvidenceSlot* BranchState::takeEvidence(const FrameData& data, std::size_t event
         taken.events.at(index) = data.events.at(index);
     }
     taken.eventCount = eventCount;
+    // Before the time: a clock that is corrected in between gives false, not a wrong time as true.
+    taken.clockSynchronized = clockSynchronized();
     taken.wallTime = std::time(nullptr);
     if (taken.original && evidenceCopy && !evidenceCopy->run(slot.image, taken.original->image)) {
         for (std::size_t index{0}; index < eventCount; ++index) {

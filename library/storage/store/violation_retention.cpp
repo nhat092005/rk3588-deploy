@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <system_error>
@@ -168,7 +169,8 @@ void ViolationRetention::rescan() {
             }
             const std::optional<std::uint64_t> bytes{sizeOfFiles(item.path())};
             if (bytes) {
-                insert(Entry{item.path().string(), *time, *bytes});
+                const std::string path{item.path().string()};
+                insert(Entry{path, *time, *bytes, !clockWasUnsynchronized(path)});
             }
         }
         if (dayError) {
@@ -197,27 +199,40 @@ void ViolationRetention::add(const std::string& directory) {
         log.warn("retention: cannot size ", directory);
         return;
     }
-    insert(Entry{directory, *time, *bytes});
+    insert(Entry{directory, *time, *bytes, !clockWasUnsynchronized(directory)});
 }
 
-// Removes the files of the oldest violation and its directory, and the day directory when it is
-// empty. The entry leaves the index even when a removal fails, so that enforce() always ends.
-void ViolationRetention::removeOldest() {
-    const Entry oldest{std::move(entries.front())};
-    entries.erase(entries.begin());
-    total -= std::min(total, oldest.bytes);
+// Removes the files of a violation and its directory, and the day directory when it is empty. The
+// entry leaves the index even when a removal fails, so that enforce() always ends.
+void ViolationRetention::remove(std::size_t index) {
+    const auto place{entries.begin() + static_cast<std::ptrdiff_t>(index)};
+    const Entry entry{std::move(*place)};
+    entries.erase(place);
+    total -= std::min(total, entry.bytes);
     std::error_code error;
-    const std::uintmax_t count{fs::remove_all(fs::path{oldest.directory}, error)};
+    const std::uintmax_t count{fs::remove_all(fs::path{entry.directory}, error)};
     if (error) {
-        log.error("retention: removing ", oldest.directory, " failed: ", error.message());
+        log.error("retention: removing ", entry.directory, " failed: ", error.message());
         return;
     }
     ++removed;
-    log.info("retention: removed ", oldest.directory, " (", count, " entries, ", oldest.bytes,
+    log.info("retention: removed ", entry.directory, " (", count, " entries, ", entry.bytes,
              " bytes)");
     // An empty day directory goes too; a day directory with other content stays.
     std::error_code ignored;
-    fs::remove(fs::path{oldest.directory}.parent_path(), ignored);
+    fs::remove(fs::path{entry.directory}.parent_path(), ignored);
+}
+
+// The age limit. A violation whose time is not known stays.
+void ViolationRetention::removeOlderThan(std::time_t cutoff) {
+    std::size_t index{0};
+    while (index < entries.size() && entries[index].time < cutoff) {
+        if (entries[index].timeKnown) {
+            remove(index);
+        } else {
+            ++index;
+        }
+    }
 }
 
 // The free-space floor: removes the oldest while the volume has less free than the floor. When the
@@ -229,7 +244,7 @@ bool ViolationRetention::trimToFloor() {
     }
     std::optional<std::uint64_t> free{volumeFreeBytes(root)};
     while (free && *free < minFreeBytes && !entries.empty()) {
-        removeOldest();
+        remove(0);
         free = volumeFreeBytes(root);
     }
     if (!free) {
@@ -239,13 +254,12 @@ bool ViolationRetention::trimToFloor() {
     return *free >= minFreeBytes;
 }
 
-bool ViolationRetention::enforce(std::time_t now) {
-    const std::time_t cutoff{now - (static_cast<std::time_t>(keepDays) * secondsPerDay)};
-    while (!entries.empty() && entries.front().time < cutoff) {
-        removeOldest();
+bool ViolationRetention::enforce(std::optional<std::time_t> now) {
+    if (now) {
+        removeOlderThan(*now - (static_cast<std::time_t>(keepDays) * secondsPerDay));
     }
     while (!entries.empty() && total > maxBytes) {
-        removeOldest();
+        remove(0);
     }
     return trimToFloor();
 }

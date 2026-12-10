@@ -26,7 +26,8 @@ struct RetentionConfig {
     std::string_view root;
     /** Most bytes the violations may use together, above 0. */
     std::uint64_t maxBytes{0};
-    /** Violations older than this many days are removed, at least 1. */
+    /** Violations older than this many days are removed, at least 1. One that was stored while
+     *  the clock was not synchronized has no known age: only the other limits remove it. */
     int keepDays{defaultKeepDays};
     /** Free bytes that the volume of the root must keep. 0 turns this limit off. */
     std::uint64_t minFreeBytes{defaultMinFreeBytes};
@@ -41,7 +42,8 @@ struct RetentionConfig {
  * directory `<root>/<YYYY-MM-DD>/<HHMMSS>_id<n>_ <NoHelmet|NoVest|NoHelmetNoVest>[_<k>]` that holds
  * files and no directory. Any other file or directory (a hidden temporary directory, a symbolic
  * link, something the user put there) is left alone and not counted. The age comes from the name of
- * the directory, not from its modification time. The violations are kept in an index in memory, so
+ * the directory, not from its modification time; a violation whose event.json says that the clock
+ * was not synchronized has no known age. The violations are kept in an index in memory, so
  * enforce() reads the disk only to remove a violation and to ask the volume how much it has free.
  * Meant for the thread that writes the violations: it is not thread safe. Move-only.
  */
@@ -75,12 +77,13 @@ public:
     /**
      * @brief Removes the violations that break a limit, oldest first, and reports whether there is
      *        room to write.
-     * @param now The time to measure the age against.
+     * @param now The time to measure the age against. Empty when the clock is not synchronized:
+     *        the age removes nothing, as a clock that runs ahead would remove everything.
      * @return true when the volume has at least minFreeBytes free after the removal. false when
      *         it does not even after every violation was removed, or when its free space cannot
      *         be read (then nothing is removed for the floor): the caller should not write.
      */
-    [[nodiscard]] bool enforce(std::time_t now);
+    [[nodiscard]] bool enforce(std::optional<std::time_t> now);
 
     /** @brief Violations in the index. */
     std::size_t count() const noexcept {
@@ -107,6 +110,8 @@ private:
         std::string directory;
         std::time_t time{0};
         std::uint64_t bytes{0};
+        // false: the clock was not synchronized, so `time` may be wrong.
+        bool timeKnown{true};
     };
 
     ViolationRetention(const RetentionConfig& config, Logger logger)
@@ -115,7 +120,8 @@ private:
 
     void sweepTemporaries();
     void insert(Entry entry);
-    void removeOldest();
+    void remove(std::size_t index);
+    void removeOlderThan(std::time_t cutoff);
     bool trimToFloor();
 
     std::string root;

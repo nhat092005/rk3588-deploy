@@ -4,8 +4,10 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <fcntl.h>
@@ -27,6 +29,8 @@ constexpr unsigned executeShift{2U};
 constexpr const char* originalName{"original.jpg"};
 constexpr const char* markedName{"marked.jpg"};
 constexpr const char* eventName{"event.json"};
+// What clockWasUnsynchronized() looks for in the event.json, which eventJson() writes.
+constexpr const char* unsynchronizedText{"\"clock_synchronized\": false"};
 
 // Directory permissions for a file mode: execute wherever there is read.
 unsigned directoryMode(unsigned fileMode) noexcept {
@@ -147,6 +151,7 @@ std::optional<std::string> eventJson(const ViolationRecord& record) {
         "  \"no_helmet\": %s,\n"
         "  \"no_vest\": %s,\n"
         "  \"time\": \"%s\",\n"
+        "  \"clock_synchronized\": %s,\n"
         "  \"start_seconds\": %s,\n"
         "  \"reported_seconds\": %s,\n"
         "  \"repeat_of\": %s,\n"
@@ -155,7 +160,8 @@ std::optional<std::string> eventJson(const ViolationRecord& record) {
         "  \"files\": {\"original\": %s, \"marked\": %s}\n"
         "}\n",
         event.trackId, event.noHelmet ? "true" : "false", event.noVest ? "true" : "false",
-        wall.c_str(), jsonNumber(event.startSeconds, secondsDecimals).c_str(),
+        wall.c_str(), record.clockSynchronized ? "true" : "false",
+        jsonNumber(event.startSeconds, secondsDecimals).c_str(),
         jsonNumber(event.nowSeconds, secondsDecimals).c_str(), repeatOf.c_str(), record.imageWidth,
         record.imageHeight, jsonNumber(event.left, pixelDecimals).c_str(),
         jsonNumber(event.top, pixelDecimals).c_str(),
@@ -175,6 +181,14 @@ void discard(const std::string& directory) noexcept {
     (void)::rmdir(directory.c_str());
 }
 } // namespace
+
+bool clockWasUnsynchronized(const std::string& directory) {
+    std::ifstream file{directory + "/" + eventName, std::ios::binary};
+    std::array<char, jsonBufferBytes> text{};
+    file.read(text.data(), static_cast<std::streamsize>(text.size()));
+    const std::string_view content{text.data(), static_cast<std::size_t>(file.gcount())};
+    return content.find(unsynchronizedText) != std::string_view::npos;
+}
 
 std::optional<ViolationStore> ViolationStore::create(const StoreConfig& config, const Logger& log) {
     const std::string root{config.root};
