@@ -12,6 +12,9 @@ namespace {
 constexpr std::size_t jobLabels{40};
 constexpr std::string_view unknownName{"?"};
 
+// Labels of one sheet of the atlas (2.3 MB).
+constexpr std::size_t sheetLabels{16};
+
 // Width alignment of the RGA buffers (the same 16 as the sweeps of bench_preprocess).
 constexpr int widthAlignment{16};
 
@@ -29,12 +32,17 @@ int slotHeight() noexcept {
 std::size_t slotStride() noexcept {
     return static_cast<std::size_t>(slotWidth()) * labelPixelBytes;
 }
+
+// The sheets that hold this many labels.
+std::size_t sheetsFor(std::size_t count) noexcept {
+    return (count + sheetLabels - 1) / sheetLabels;
+}
 } // namespace
 
 RgaLabels::RgaLabels(const OverlayConfig& overlayConfig, LabelConfig labelConfig, Logger logger,
-                     DmaBuf atlasBuffer, RgaImage atlasHandle)
+                     std::vector<Sheet> atlasSheets)
     : overlay{overlayConfig}, labels{std::move(labelConfig)}, log{logger},
-      atlas{std::move(atlasBuffer)}, atlasImage{std::move(atlasHandle)} {
+      atlas{std::move(atlasSheets)} {
     placed.reserve(labels.capacity);
 }
 
@@ -46,18 +54,21 @@ std::optional<RgaLabels> RgaLabels::create(const OverlayConfig& overlay, const L
                   labels.capacity, " names ", labels.classNames.size());
         return std::nullopt;
     }
-    const std::size_t bytes{labels.capacity * static_cast<std::size_t>(slotHeight()) *
-                            slotStride()};
-    std::optional<DmaBuf> buffer{DmaBuf::allocate(DmaBufConfig{lowHeap, bytes}, log)};
-    if (!buffer) {
-        return std::nullopt;
+    const std::size_t bytes{sheetLabels * static_cast<std::size_t>(slotHeight()) * slotStride()};
+    std::vector<Sheet> sheets;
+    sheets.reserve(sheetsFor(labels.capacity));
+    while (sheets.size() < sheetsFor(labels.capacity)) {
+        std::optional<DmaBuf> buffer{DmaBuf::allocate(DmaBufConfig{lowHeap, bytes}, log)};
+        if (!buffer) {
+            return std::nullopt;
+        }
+        std::optional<RgaImage> handle{RgaImage::import(*buffer, log)};
+        if (!handle) {
+            return std::nullopt;
+        }
+        sheets.push_back(Sheet{std::move(*buffer), std::move(*handle)});
     }
-    std::optional<RgaImage> handle{RgaImage::import(*buffer, log)};
-    if (!handle) {
-        return std::nullopt;
-    }
-    return std::optional<RgaLabels>{
-        RgaLabels{overlay, labels, log, std::move(*buffer), std::move(*handle)}};
+    return std::optional<RgaLabels>{RgaLabels{overlay, labels, log, std::move(sheets)}};
 }
 
 // The style of a box: the violator style, the style of its class, or the unknown style.
@@ -88,8 +99,9 @@ void RgaLabels::renderOne(const OverlayBox& box) noexcept {
     const LabelSize size{labelSize(length)};
     const bool below{box.violator || box.classId == labels.personClass};
     const std::size_t slot{placed.size()};
-    std::uint8_t* pixels{static_cast<std::uint8_t*>(atlas.data()) +
-                         (slot * static_cast<std::size_t>(slotHeight()) * slotStride())};
+    std::uint8_t* pixels{
+        static_cast<std::uint8_t*>(atlas[slot / sheetLabels].buffer.data()) +
+        ((slot % sheetLabels) * static_cast<std::size_t>(slotHeight()) * slotStride())};
     renderLabel(std::string_view{text.data(), length},
                 LabelColors{style.color, textColorFor(style.color)}, pixels, slotStride());
     placed.push_back(Placed{slot, size, placeLabel(box.box, below, size, overlay.size)});
@@ -116,9 +128,6 @@ void RgaLabels::render(const std::vector<OverlayBox>& boxes) noexcept {
 
 // Copies the slots of the placed labels into the image, in jobs.
 bool RgaLabels::blit(const RgaImage& target) noexcept {
-    const rga_buffer_t source{wrapbuffer_handle(atlasImage.handle(), slotWidth(),
-                                                static_cast<int>(labels.capacity) * slotHeight(),
-                                                RK_FORMAT_RGBA_8888)};
     const rga_buffer_t image{wrapbuffer_handle(target.handle(), overlay.size.width,
                                                overlay.size.height, RK_FORMAT_YCbCr_420_SP,
                                                overlay.stride, overlay.size.height)};
@@ -139,8 +148,11 @@ bool RgaLabels::blit(const RgaImage& target) noexcept {
         const std::size_t end{std::min(next + jobLabels, placed.size())};
         for (; next < end; ++next) {
             const Placed& item{placed[next]};
-            const im_rect fromAtlas{0, static_cast<int>(item.slot) * slotHeight(), item.size.width,
-                                    item.size.height};
+            const rga_buffer_t source{wrapbuffer_handle(
+                atlas[item.slot / sheetLabels].image.handle(), slotWidth(),
+                static_cast<int>(sheetLabels) * slotHeight(), RK_FORMAT_RGBA_8888)};
+            const im_rect fromAtlas{0, static_cast<int>(item.slot % sheetLabels) * slotHeight(),
+                                    item.size.width, item.size.height};
             const im_rect toImage{item.position.x, item.position.y, item.size.width,
                                   item.size.height};
             const IM_STATUS status{improcessTask(job, source, image, noPattern, fromAtlas, toImage,
@@ -165,12 +177,17 @@ bool RgaLabels::draw(const RgaImage& target, const std::vector<OverlayBox>& boxe
     if (boxes.empty()) {
         return true;
     }
-    if (!atlas.beginCpuAccess()) {
-        return false;
+    const std::size_t used{sheetsFor(std::min(boxes.size(), labels.capacity))};
+    for (std::size_t sheet{0}; sheet < used; ++sheet) {
+        if (!atlas[sheet].buffer.beginCpuAccess()) {
+            return false;
+        }
     }
     render(boxes);
-    if (!atlas.endCpuAccess()) {
-        return false;
+    for (std::size_t sheet{0}; sheet < used; ++sheet) {
+        if (!atlas[sheet].buffer.endCpuAccess()) {
+            return false;
+        }
     }
     return placed.empty() || blit(target);
 }

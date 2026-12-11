@@ -74,8 +74,7 @@ struct EvidenceConfig {
 };
 
 /**
- * @brief Allocates the evidence slots (in the low heap, the RGA draws and copies there, unless the
- *        images are off).
+ * @brief Allocates the evidence slots, unless the images are off.
  * @return The hub, or empty on failure, which is logged.
  */
 std::unique_ptr<EvidenceHub> makeEvidenceHub(const EvidenceConfig& config, const Logger& log);

@@ -248,7 +248,12 @@ bool RgaSnapshot::run(const RgaImage& source, const RgaImage& target) const noex
                                                 RK_FORMAT_YCbCr_420_SP, stride(), copySize.height)};
     const rga_buffer_t noPattern{};
     const im_rect noRect{};
-    const IM_STATUS status{improcess(input, output, noPattern, noRect, noRect, noRect,
+    // The RGA2 maps only memory below 4 GB (see lowHeap) and the source and the target may have
+    // pages above it: the copy runs on the RGA3, which has no such limit.
+    im_opt_t rga3Only{};
+    rga3Only.core = IM_SCHEDULER_RGA3_CORE0 | IM_SCHEDULER_RGA3_CORE1;
+    const IM_STATUS status{improcess(input, output, noPattern, noRect, noRect, noRect, noFence,
+                                     nullptr, &rga3Only,
                                      rotationFlag(settings.rotation) | IM_SYNC)};
     if (status != IM_STATUS_SUCCESS) {
         log.error("improcess: ", imStrError_t(status));

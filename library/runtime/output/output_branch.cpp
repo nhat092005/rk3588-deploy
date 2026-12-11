@@ -24,13 +24,6 @@ double millisecondsSince(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
 
-// Said when a buffer of the low heap cannot be had: the board gives about 75 MB of it, and the
-// images of a violation take most of it.
-void hintLowHeap(const Logger& log) {
-    log.error("the low heap may be full (about 75 MB): turn the violation images off "
-              "(output.violation.image false) or use a smaller frame size");
-}
-
 // The queues that take every packet, those that exist.
 std::vector<PacketQueue*> queuesOf(const PacketSinks& sinks) {
     std::vector<PacketQueue*> queues;
@@ -289,7 +282,6 @@ std::optional<OutputBranch> OutputBranch::create(const AppOptions& options,
         const std::size_t imageBytes{imageCopier ? imageCopier->bytes() : 0};
         hub = makeEvidenceHub(EvidenceConfig{imageBytes, images}, log);
         if (!hub) {
-            hintLowHeap(log);
             return std::nullopt;
         }
     }
