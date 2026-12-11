@@ -29,7 +29,8 @@ struct LabelConfig {
 
 /**
  * @brief Draws the label of each box on an NV12 image: the CPU renders the labels into an atlas
- *        (one slot per label, RGBA), then the RGA2 copies each slot to its place in jobs.
+ *        (one slot per label, RGBA), then the RGA2 copies each slot to its place in jobs. The
+ *        atlas is in sheets of a few labels: the lowHeap has few large holes and many small ones.
  *
  * The text, the colours and the places come from label_text.h: `[! ][#id ]name percent%` on the
  * colour of the box, a violator and a Person under the box, the other boxes above it. The colours
@@ -64,6 +65,12 @@ public:
     }
 
 private:
+    // A part of the atlas. The buffer is declared first so that it outlives its handle.
+    struct Sheet {
+        DmaBuf buffer;
+        RgaImage image;
+    };
+
     // A rendered label: its slot in the atlas and where it goes in the image.
     struct Placed {
         std::size_t slot{0};
@@ -72,7 +79,7 @@ private:
     };
 
     RgaLabels(const OverlayConfig& overlayConfig, LabelConfig labelConfig, Logger logger,
-              DmaBuf atlasBuffer, RgaImage atlasHandle);
+              std::vector<Sheet> atlasSheets);
 
     const BoxStyle& styleOf(const OverlayBox& box) const noexcept;
     std::string_view nameOf(const OverlayBox& box) const noexcept;
@@ -83,9 +90,7 @@ private:
     OverlayConfig overlay;
     LabelConfig labels;
     Logger log;
-    // The buffer is declared first so that it outlives its handle.
-    DmaBuf atlas;
-    RgaImage atlasImage;
+    std::vector<Sheet> atlas;
     std::vector<Placed> placed;
     std::size_t overflow{0};
 };
