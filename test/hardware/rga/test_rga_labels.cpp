@@ -84,8 +84,9 @@ constexpr std::array<Rgb, 9> palette{{
     {0, 0, 0},
 }};
 
-constexpr std::array<Paint, classCount> byClass{Paint::Helmet, Paint::NoHelmet,   Paint::NoVest,
-                                                Paint::Vest,   Paint::RegularHat, Paint::Person};
+// RegularHat is a missing helmet, so its label is red like NoHelmet.
+constexpr std::array<Paint, classCount> byClass{Paint::Helmet, Paint::NoHelmet, Paint::NoVest,
+                                                Paint::Vest,   Paint::NoHelmet, Paint::Person};
 
 class Check {
 public:
