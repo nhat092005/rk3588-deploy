@@ -29,6 +29,7 @@ using Corners = std::array<float, 4>;
 enum class Phase : std::uint8_t { New, Tracked, Lost, Removed };
 
 struct Track {
+    // TrackedObject::id, 0 until the track is returned for the first time.
     int id{0};
     Phase phase{Phase::New};
     bool confirmed{false};
@@ -483,7 +484,6 @@ void TrackerState::openNewTracks() noexcept {
             continue;
         }
         Track& track{tracks[slot]};
-        track.id = ++lastId;
         track.kalman = kalman::initiate(toMeasurement(detection.tlwh));
         track.phase = Phase::Tracked;
         track.confirmed = frameId == 1;
@@ -571,9 +571,12 @@ void TrackerState::releaseUnusedSlots() noexcept {
 void TrackerState::formatOutput() noexcept {
     output.clear();
     for (const int slot : tracked) {
-        const Track& track{tracks[slot]};
+        Track& track{tracks[slot]};
         if (!track.confirmed) {
             continue;
+        }
+        if (track.id == 0) {
+            track.id = ++lastId;
         }
         const Corners corners{cornersOf(track.kalman)};
         output.push_back(TrackedObject{corners[0], corners[1], corners[2], corners[3], track.id,

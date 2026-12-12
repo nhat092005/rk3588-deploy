@@ -46,7 +46,8 @@ struct TrackedObject {
     float top{0.0F};
     float right{0.0F};
     float bottom{0.0F};
-    /** Track identifier, starting at 1 and never reused until reset(). */
+    /** Track identifier, starting at 1 and never reused until reset(). Given when the track is
+     *  first returned, so a track that is never confirmed takes none. */
     int id{0};
     /** Score of the detection that updated the track last. */
     float score{0.0F};
@@ -66,9 +67,9 @@ struct TrackerState;
  *
  * A Kalman filter per track, a first matching of the tracks with the high score detections, a
  * second matching of the remaining tracks with the low score ones, a third of the unconfirmed
- * tracks, new tracks from what is left. Matching uses LapSolver, so the identifiers equal the
- * Python ones. It does not look at the class of a detection. Move-only. All storage is allocated
- * by create(): update() allocates nothing.
+ * tracks, new tracks from what is left. Matching uses LapSolver, so the tracks are those of
+ * Python; only the numbering differs. It does not look at the class of a detection. Move-only. All
+ * storage is allocated by create(): update() allocates nothing.
  *
  * A new track is confirmed, and returned, from its second matched frame (immediately on frame
  * 1), as in Ultralytics.
