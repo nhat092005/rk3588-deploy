@@ -124,11 +124,7 @@ void EvidenceWorker::State::housekeeping(bool rescan) {
         retention.rescan();
     }
     const bool before{roomLeft};
-    std::optional<std::time_t> now;
-    if (clockSynchronized()) {
-        now = std::time(nullptr);
-    }
-    roomLeft = retention.enforce(now);
+    roomLeft = retention.enforce(synchronizedNow());
     counts.violationsRemoved.store(static_cast<std::int64_t>(retention.removedCount()));
     if (!roomLeft && before) {
         log.error("the volume has no room for evidence, nothing is written until it has");

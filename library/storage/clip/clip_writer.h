@@ -136,7 +136,7 @@ private:
         : clipRoot{std::move(root)}, postSeconds{after}, segments{std::move(writer)},
           retention{std::move(limits)}, log{logger} {}
 
-    bool settleFiles();
+    bool settleFiles(bool timeKnown);
     void dropFile(const ClipFile& lost);
     void linkUntil(double seconds);
     ClipFile* fileAt(double seconds);
@@ -149,6 +149,8 @@ private:
     Logger log;
     bool active{false};
     bool roomLeft{true};
+    // Whether the clock was synchronized when the open file was named.
+    bool openNamedSynchronized{true};
     // The recording goes on until the first key frame after this time.
     double endSeconds{0.0};
     // Violations whose frame has not been written yet.

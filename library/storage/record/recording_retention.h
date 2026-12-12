@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,7 +46,9 @@ struct RecordingRetentionConfig {
  * removes the hidden temporary files that SegmentWriter leaves when the program stops while a
  * segment is open (`.<HHMMSS>[_<k>].h265.tmp`, `.mp4.tmp`), or completes them when
  * RecordingRetentionConfig::keepLeftovers is set: nothing else writes in the folder. The age comes
- * from the name, not from the modification time. The segments are kept in an index in memory. Not
+ * from the name, not from the modification time. A segment named while the clock was not
+ * synchronized has no known age: the age limit leaves it alone, the size limits do not. The index
+ * keeps this until the program stops. The segments are kept in an index in memory. Not
  * thread safe: use it from the thread that writes the segments. Move-only.
  */
 class RecordingRetention {
@@ -67,18 +70,21 @@ public:
     /**
      * @brief Counts a segment that SegmentWriter completed, with its size as it is on the disk.
      * @param path The path of the final file.
+     * @param timeKnown false when the clock was not synchronized when the segment was named, so
+     *        that its name says nothing about its age.
      */
-    void add(const std::string& path);
+    void add(const std::string& path, bool timeKnown = true);
 
     /**
      * @brief Removes the segments that break a limit, oldest first, and reports whether there is
      *        room to write.
-     * @param now The time to measure the age against.
+     * @param now The time to measure the age against. Empty when the clock is not synchronized:
+     *        the age limit is skipped then, as a clock that runs ahead would remove everything.
      * @return true when the volume has at least minFreeBytes free after the removal. false when
      *         it does not even after every segment was removed, or when its free space cannot be
      *         read (then nothing is removed for the floor).
      */
-    [[nodiscard]] bool enforce(std::time_t now);
+    [[nodiscard]] bool enforce(std::optional<std::time_t> now);
 
     /** @brief Segments in the index. */
     std::size_t count() const noexcept {
@@ -110,6 +116,7 @@ private:
         std::string path;
         std::time_t time{0};
         std::uint64_t bytes{0};
+        bool timeKnown{true};
     };
 
     RecordingRetention(const RecordingRetentionConfig& config, Logger logger)
@@ -119,7 +126,8 @@ private:
     void sweepTemporaries();
     bool recover(const std::string& path);
     void insert(Entry entry);
-    void removeOldest();
+    void remove(std::size_t index);
+    void removeOlderThan(std::time_t cutoff);
     bool trimToFloor();
 
     std::string root;
@@ -130,6 +138,8 @@ private:
     Logger log;
     // Sorted by time, the oldest first.
     std::vector<Entry> entries;
+    // The segments of add() with timeKnown false, kept across rescan().
+    std::set<std::string> unknownTimes;
     std::uint64_t total{0};
     std::size_t removed{0};
     std::size_t swept{0};

@@ -5,6 +5,8 @@
 #include <limits>
 #include <system_error>
 
+#include "clock_state.h"
+
 namespace {
 namespace fs = std::filesystem;
 
@@ -50,7 +52,7 @@ std::optional<ClipWriter> ClipWriter::create(const ClipConfig& config, const Log
 
 void ClipWriter::housekeeping() {
     const bool before{roomLeft};
-    roomLeft = retention.enforce(std::time(nullptr));
+    roomLeft = retention.enforce(synchronizedNow());
     totals.filesRemoved = static_cast<std::int64_t>(retention.removedCount());
     if (!roomLeft && before) {
         log.error("the volume has no room for clips, none is recorded until it has");
@@ -74,13 +76,16 @@ bool ClipWriter::endsBefore(const PacketHead& packet) const noexcept {
 
 void ClipWriter::consume(const QueuedPacket& packet, std::time_t wallTime) {
     bool allowNew{true};
+    // The file that this packet closes was named with the clock of its start.
+    const bool closingNamedSynchronized{openNamedSynchronized};
     if (segments.startsSegment(packet)) {
         housekeeping();
         allowNew = roomLeft;
         totals.filesRefused += allowNew ? 0 : 1;
+        openNamedSynchronized = clockSynchronized();
     }
     const bool written{segments.consume(packet, wallTime, allowNew)};
-    const bool kept{settleFiles()};
+    const bool kept{settleFiles(closingNamedSynchronized)};
     totals.writeErrors += written && kept ? 0 : 1;
     if (current) {
         current->lastSeconds = packet.seconds;
@@ -90,18 +95,19 @@ void ClipWriter::consume(const QueuedPacket& packet, std::time_t wallTime) {
 
 void ClipWriter::stop() {
     segments.finish();
-    totals.writeErrors += settleFiles() ? 0 : 1;
+    totals.writeErrors += settleFiles(openNamedSynchronized) ? 0 : 1;
     linkUntil(std::numeric_limits<double>::max());
     active = false;
     housekeeping();
 }
 
 // Follows what SegmentWriter did: counts the files that it completed, notes the one that it opened.
-// false when the file that was open is gone (the disk refused a write).
-bool ClipWriter::settleFiles() {
+// timeKnown: whether the clock was synchronized when the completed files were named. false when
+// the file that was open is gone (the disk refused a write).
+bool ClipWriter::settleFiles(bool timeKnown) {
     const std::vector<ClosedSegment> closed{segments.takeClosed()};
     for (const ClosedSegment& segment : closed) {
-        retention.add(segment.path);
+        retention.add(segment.path, timeKnown);
         ++totals.filesSaved;
         totals.bytesSaved += static_cast<std::int64_t>(segment.bytes);
         log.info("clip saved ", segment.path, " (", segment.bytes, " bytes)");

@@ -4,6 +4,7 @@
 #include <ctime>
 #include <utility>
 
+#include "clock_state.h"
 #include "recording_retention.h"
 #include "mp4_writer.h"
 #include "segment_writer.h"
@@ -29,13 +30,15 @@ struct RecordWorker::State {
 
     void housekeeping(bool rescan);
     bool hasRoom();
-    void collectClosed();
+    void collectClosed(bool timeKnown);
 
     Logger log;
     std::unique_ptr<PacketQueue> packetQueue;
     SegmentWriter writer;
     RecordingRetention retention;
     bool roomLeft{true};
+    // Whether the clock was synchronized when the open segment was named.
+    bool openNamedSynchronized{true};
     RecordCounts counts;
 };
 
@@ -45,7 +48,7 @@ void RecordWorker::State::housekeeping(bool rescan) {
         retention.rescan();
     }
     const bool before{roomLeft};
-    roomLeft = retention.enforce(std::time(nullptr));
+    roomLeft = retention.enforce(synchronizedNow());
     counts.segmentsRemoved.store(static_cast<std::int64_t>(retention.removedCount()));
     if (!roomLeft && before) {
         log.error("the volume has no room for recordings, no new segment is opened until it has");
@@ -61,10 +64,11 @@ bool RecordWorker::State::hasRoom() {
     return roomLeft;
 }
 
-// Counts the segments that SegmentWriter completed.
-void RecordWorker::State::collectClosed() {
+// Counts the segments that SegmentWriter completed. timeKnown: whether the clock was synchronized
+// when they were named.
+void RecordWorker::State::collectClosed(bool timeKnown) {
     for (const ClosedSegment& segment : writer.takeClosed()) {
-        retention.add(segment.path);
+        retention.add(segment.path, timeKnown);
         counts.segmentsSaved.fetch_add(1);
         counts.bytesSaved.fetch_add(static_cast<std::int64_t>(segment.bytes));
         log.info("recording saved ", segment.path, " (", segment.bytes, " bytes)");
@@ -121,19 +125,22 @@ void RecordWorker::run() noexcept {
         }
         // The limits are checked where they matter: before a segment is opened.
         bool allowNew{true};
+        // The segment that this packet closes was named with the clock of its start.
+        const bool closingNamedSynchronized{worker.openNamedSynchronized};
         if (worker.writer.startsSegment(packet)) {
             allowNew = worker.hasRoom();
             if (!allowNew) {
                 worker.counts.segmentsRefused.fetch_add(1);
             }
+            worker.openNamedSynchronized = clockSynchronized();
         }
         if (!worker.writer.consume(packet, std::time(nullptr), allowNew)) {
             worker.counts.writeErrors.fetch_add(1);
         }
-        worker.collectClosed();
+        worker.collectClosed(closingNamedSynchronized);
     }
     worker.writer.finish();
-    worker.collectClosed();
+    worker.collectClosed(worker.openNamedSynchronized);
     worker.housekeeping(false);
 }
 
