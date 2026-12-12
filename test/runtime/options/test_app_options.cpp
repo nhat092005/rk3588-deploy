@@ -144,6 +144,7 @@ void checkDefaults(Check& check) {
     check.expect(near(clipMinFreeGb(options), expectedMinFree + clipFloorMarginGb),
                  "the clips leave 1 GB more than the violations");
     check.expect(options.fileFormat == VideoFormat::H265, "default file format: h265");
+    check.expect(options.drawDetails, "default drawing: every label");
     check.expect(near(options.maxStorageGb, defaultMaxStorageGb) &&
                      options.keepDays == defaultKeepDays,
                  "default retention");
@@ -240,6 +241,8 @@ void checkEveryFlag(Check& check) {
                                     "2.5",
                                     "--file-format",
                                     "mp4",
+                                    "--draw-details",
+                                    "false",
                                     "--video-kbps",
                                     "8000",
                                     "--jpeg-quality",
@@ -304,6 +307,7 @@ void checkEveryFlag(Check& check) {
     check.expect(near(options.clipMaxStorageGb, customArchiveStorage),
                  "--violation-clip-max-storage-gb");
     check.expect(options.fileFormat == VideoFormat::Mp4, "--file-format");
+    check.expect(!options.drawDetails, "--draw-details");
     check.expect(options.videoKbps == customKbps, "--video-kbps");
     check.expect(options.jpegQuality == customQuality, "--jpeg-quality");
     check.expect(near(options.holdSeconds, customHold), "--hold-seconds");
@@ -430,6 +434,8 @@ std::vector<Case> cases() {
         {{"--model", "m", "--file-format", ""}, invalid, "an empty format"},
         {{"--model", "m", "--file-format", ".mp4"}, invalid, "a format with a dot"},
         {{"--model", "m", "--file-format"}, invalid, "--file-format without a value"},
+        {{"--model", "m", "--draw-details", "true"}, run, "--draw-details true"},
+        {{"--model", "m", "--draw-details", "yes"}, invalid, "--draw-details yes"},
         {{"--model", "m", "--max-storage-gb", "0"}, invalid, "storage 0"},
         {{"--model", "m", "--max-storage-gb", "-1"}, invalid, "negative storage"},
         {{"--model", "m", "--max-storage-gb", "100001"}, invalid, "storage above the limit"},
@@ -548,6 +554,7 @@ constexpr const char* everyKeyConfig{R"({
     "video_kbps": 8000,
     "jpeg_quality": 75,
     "file_format": "mp4",
+    "draw_details": false,
     "violation": {
       "enabled": false,
       "output_dir": "/tmp/out",
@@ -601,6 +608,7 @@ void checkConfigEveryKey(Check& check, const fs::path& root) {
     check.expect(near(options.clipMaxStorageGb, customArchiveStorage),
                  "config: violation.clip.max_storage_gb");
     check.expect(options.fileFormat == VideoFormat::Mp4, "config: output.file_format");
+    check.expect(!options.drawDetails, "config: output.draw_details");
     check.expect(options.outputDir == "/tmp/out" && near(options.clipPreSeconds, customPre) &&
                      near(options.clipPostSeconds, customPost) &&
                      near(options.maxStorageGb, customStorage) && options.keepDays == customDays &&
@@ -940,6 +948,7 @@ void checkConfigRefusals(Check& check, const fs::path& root) {
         {R"({"model": "m", "output": {"file_format": ""}})", "an empty format"},
         {R"({"model": "m", "output": {"file_format": "MP4"}})", "a format in capitals"},
         {R"({"model": "m", "file_format": "mp4"})", "the format outside output"},
+        {R"({"model": "m", "output": {"draw_details": "false"}})", "text for draw_details"},
         {R"({"model": "m", "clip": {"enabled": true}})", "the clip group outside violation"},
         {R"({"model": "m", "source": {"camera": {"width": 1281}}})", "a width not a multiple"},
         {R"({"model": "m", "source": {"camera": {"width": true}}})", "a boolean for a number"},

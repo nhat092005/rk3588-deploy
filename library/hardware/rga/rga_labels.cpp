@@ -93,8 +93,9 @@ std::string_view RgaLabels::nameOf(const OverlayBox& box) const noexcept {
 // Renders the label of one box into the next slot of the atlas.
 void RgaLabels::renderOne(const OverlayBox& box) noexcept {
     std::array<char, maxLabelChars + 1> text{};
-    const std::size_t length{formatLabel(
-        LabelInfo{nameOf(box), box.trackId, box.score, box.violator}, text.data(), text.size())};
+    const std::size_t length{
+        formatLabel(LabelInfo{nameOf(box), box.trackId, box.score, box.violator, labels.idOnly},
+                    text.data(), text.size())};
     const BoxStyle& style{styleOf(box)};
     const LabelSize size{labelSize(length)};
     const bool below{box.violator || box.classId == labels.personClass};
@@ -111,7 +112,7 @@ void RgaLabels::renderOne(const OverlayBox& box) noexcept {
 void RgaLabels::render(const std::vector<OverlayBox>& boxes) noexcept {
     for (const bool violators : {false, true}) {
         for (const OverlayBox& box : boxes) {
-            if (box.violator != violators) {
+            if (box.violator != violators || (labels.idOnly && box.trackId < 0)) {
                 continue;
             }
             if (placed.size() >= labels.capacity) {

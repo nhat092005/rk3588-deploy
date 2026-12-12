@@ -169,7 +169,8 @@ struct Scene {
     RgaLabels labels;
 };
 
-std::optional<Scene> makeScene(const Logger& log, std::size_t capacity = defaultLabelCapacity) {
+std::optional<Scene> makeScene(const Logger& log, std::size_t capacity = defaultLabelCapacity,
+                               bool idOnly = false) {
     std::optional<DmaBuf> image{DmaBuf::allocate(DmaBufConfig{lowHeap, nv12Bytes}, log)};
     if (!image || !paintBackground(*image)) {
         return std::nullopt;
@@ -177,6 +178,7 @@ std::optional<Scene> makeScene(const Logger& log, std::size_t capacity = default
     std::optional<RgaImage> handle{RgaImage::import(*image, log)};
     LabelConfig config;
     config.capacity = capacity;
+    config.idOnly = idOnly;
     std::optional<RgaLabels> labels{RgaLabels::create(overlayConfig(), config, log)};
     if (!handle || !labels) {
         return std::nullopt;
@@ -357,6 +359,36 @@ void checkCapacity(Check& check, const Logger& log) {
     check.expect(scene.labels.draw(scene.handle, boxes), "draw above the capacity succeeds");
     check.expect(scene.labels.overflowCount() == 2, "labels above the capacity are counted");
 }
+
+void checkIdOnly(Check& check, const Logger& log) {
+    std::optional<Scene> made{makeScene(log, defaultLabelCapacity, true)};
+    if (!made) {
+        check.expect(false, "scene made");
+        return;
+    }
+    Scene& scene{*made};
+    const OverlayBox part{cell(Cell{0, 0}), 1, false, highScore, -1};
+    const OverlayBox person{cell(Cell{1, 0}), personClass, false, highScore, 12};
+    const OverlayBox violator{cell(Cell{2, 0}), personClass, true, highScore, 13};
+    check.expect(scene.labels.draw(scene.handle, {part, person, violator}), "draw succeeds");
+    check.expect(scene.image.beginCpuAccess(), "CPU access");
+    check.expect(labelBackground(scene.image, part, 1) == Paint::Background, "a part has no label");
+    // "#12" and "! #13".
+    constexpr std::size_t idLength{3};
+    constexpr std::size_t markedLength{5};
+    check.expect(labelBackground(scene.image, person, idLength) == Paint::Person,
+                 "a person keeps its label");
+    check.expect(labelBackground(scene.image, violator, markedLength) == Paint::Violator,
+                 "a violator keeps its label");
+    const std::array<std::pair<OverlayBox, std::size_t>, 2> labelled{
+        {{person, idLength}, {violator, markedLength}}};
+    for (const auto& [box, length] : labelled) {
+        const LabelPosition position{positionOf(box, length)};
+        check.expect(classify(scene.image, position.x + labelSize(length).width + insideMargin,
+                              position.y + insideMargin) == Paint::Background,
+                     "the label is no longer than its identifier");
+    }
+}
 } // namespace
 
 int main() {
@@ -367,6 +399,7 @@ int main() {
     checkEdgesAndOrder(check, log);
     checkMany(check, log);
     checkCapacity(check, log);
+    checkIdOnly(check, log);
     checkDefaultsMatchClassMap(check);
     if (check.ok()) {
         log.info("PASS");

@@ -78,7 +78,10 @@ std::size_t formatLabel(const LabelInfo& info, char* out, std::size_t capacity) 
     const std::string_view mark{info.violator ? "! " : ""};
     std::array<char, maxLabelChars * 2> text{};
     int length{0};
-    if (info.trackId >= 0) {
+    if (info.idOnly && info.trackId >= 0) {
+        length = std::snprintf(text.data(), text.size(), "%.*s#%d", static_cast<int>(mark.size()),
+                               mark.data(), info.trackId);
+    } else if (info.trackId >= 0) {
         length = std::snprintf(text.data(), text.size(), "%.*s#%d %.*s %d%%",
                                static_cast<int>(mark.size()), mark.data(), info.trackId,
                                static_cast<int>(info.name.size()), info.name.data(), percent);

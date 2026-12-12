@@ -25,6 +25,8 @@ struct LabelConfig {
     int personClass{5};
     /** Most labels per draw() call, above 0. */
     std::size_t capacity{defaultLabelCapacity};
+    /** Only the tracked boxes have a label, which is `[! ]#id` and nothing else. */
+    bool idOnly{false};
 };
 
 /**
@@ -32,10 +34,11 @@ struct LabelConfig {
  *        (one slot per label, RGBA), then the RGA2 copies each slot to its place in jobs. The
  *        atlas is in sheets of a few labels: the lowHeap has few large holes and many small ones.
  *
- * The text, the colours and the places come from label_text.h: `[! ][#id ]name percent%` on the
- * colour of the box, a violator and a Person under the box, the other boxes above it. The colours
- * are the styles of the OverlayConfig. Violator labels are drawn last. The atlas is allocated
- * from the lowHeap by create() (about 10 MB for 64 labels), so draw() allocates nothing.
+ * The text, the colours and the places come from label_text.h: `[! ][#id ]name percent%` (or
+ * `[! ]#id`) on the colour of the box, a violator and a Person under the box, the other boxes
+ * above it. The colours are the styles of the OverlayConfig. Violator labels are drawn last. The
+ * atlas is allocated from the lowHeap by create() (about 10 MB for 64 labels), so draw() allocates
+ * nothing.
  */
 class RgaLabels {
 public:
