@@ -32,10 +32,13 @@ struct Fixed {
 
 /**
  * @brief One log line in a fixed buffer, so logging allocates nothing. Text past the capacity is
- *        dropped.
+ *        dropped, except the end that endWith() adds: a cut line still ends.
  */
 class LogLine {
 public:
+    /** @brief Bytes kept at the end of the buffer for endWith(). */
+    static constexpr std::size_t endRoom{8};
+
     /**
      * @brief Appends text.
      * @param text Text to add.
@@ -106,6 +109,13 @@ public:
             appendUnsigned(static_cast<unsigned long long>(value));
         }
     }
+
+    /**
+     * @brief Appends the end of the line (colour reset, newline) in the room that append() leaves
+     *        free, so that it is there even when the text filled the line.
+     * @param tail At most endRoom bytes; more is dropped.
+     */
+    void endWith(std::string_view tail) noexcept;
 
     /**
      * @brief The text appended so far.

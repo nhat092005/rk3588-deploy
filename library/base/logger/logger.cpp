@@ -14,6 +14,9 @@
 
 namespace {
 constexpr std::string_view colorReset{"\033[0m"};
+// What ends every line: LogLine keeps room for it.
+constexpr std::string_view lineEnd{"\033[0m\n"};
+static_assert(lineEnd.size() <= LogLine::endRoom);
 constexpr std::string_view colorRed{"\033[31m"};
 constexpr std::string_view colorYellow{"\033[33m"};
 constexpr std::string_view colorGreen{"\033[32m"};
@@ -192,8 +195,7 @@ void writeDropped(std::size_t dropped) noexcept {
     line.append(" LOG: ");
     line.append(dropped);
     line.append(" log lines dropped, the queue was full");
-    line.append(colorReset);
-    line.append('\n');
+    line.endWith(lineEnd);
     writeAll(STDERR_FILENO, line.text());
 }
 
@@ -233,7 +235,7 @@ void writeQueued() noexcept {
 
 void LogLine::append(std::string_view text) noexcept {
     for (const char character : text) {
-        if (used == capacity) {
+        if (used >= capacity - endRoom) {
             return;
         }
         buffer.at(used) = character;
@@ -297,6 +299,16 @@ void LogLine::appendPadded(unsigned long long value, Radix radix, int width) noe
     append(std::string_view{storage.data(), length});
 }
 
+void LogLine::endWith(std::string_view tail) noexcept {
+    for (const char character : tail) {
+        if (used == capacity) {
+            return;
+        }
+        buffer.at(used) = character;
+        ++used;
+    }
+}
+
 std::string_view LogLine::text() const noexcept {
     return {buffer.data(), used};
 }
@@ -325,8 +337,7 @@ void Logger::beginLine(LogLine& line, LogLevel lineLevel) const noexcept {
 }
 
 void Logger::endLine(LogLine& line, LogLevel lineLevel) noexcept {
-    line.append(colorReset);
-    line.append('\n');
+    line.endWith(lineEnd);
     const int descriptor{lineLevel <= LogLevel::Warn ? STDERR_FILENO : STDOUT_FILENO};
     if (!queueLine(line, descriptor)) {
         writeAll(descriptor, line.text());
