@@ -107,6 +107,8 @@ struct AppOptions {
     /** How the archive and the demo video are stored: raw H.265 or fragmented MP4. A clip is always
      *  an MP4. */
     VideoFormat fileFormat{VideoFormat::H265};
+    /** The text on the boxes: every label, or only the identifier of each person. */
+    bool drawDetails{true};
     /** The classes of the model by index and the roles of Person, NoHelmet and NoVest. The config
      *  file gives them as `classes`; without it these are the 6 classes of the project. The class
      *  count of the model must match (checked when the model is loaded). */
@@ -199,7 +201,7 @@ struct ParseResult {
  * --source (camera or demo), --camera-node, --camera-width, --camera-height, --camera-rotation,
  * --demo-path, --demo-output-dir, --demo-min-free-gb, --model, --hold-seconds, --gap-seconds,
  * --cooldown-seconds, --link-seconds, --link-overlap, --min-confidence, --video-kbps,
- * --jpeg-quality, --file-format (h265 or mp4),
+ * --jpeg-quality, --file-format (h265 or mp4), --draw-details (true or false),
  * --violation (true or false), --violation-output-dir, --max-storage-gb, --keep-days,
  * --violation-min-free-gb,
  * --violation-image (true or false), --violation-clip (true or false),
@@ -211,8 +213,8 @@ struct ParseResult {
  *
  * The config file is one JSON object in the order of the data: `source` (`type`, the groups
  * `camera` and `demo`), `model`, `classes`, `rule`, `output` (`video_kbps`, `jpeg_quality`,
- * `file_format` and the groups `violation`, which holds the group `clip`, `archive` and `stream`)
- * and `run`, for example
+ * `file_format`, `draw_details` and the groups `violation`, which holds the group `clip`, `archive`
+ * and `stream`) and `run`, for example
  * `{"model": "m.rknn", "source": {"camera": {"width": 2304, "height": 1728}}}`. Every key but
  * the model and the camera size is optional. A key has the kind of value of its flag (`width` is a
  * number, `node` a string, `output.archive.enabled` true or false) and the same range. The place

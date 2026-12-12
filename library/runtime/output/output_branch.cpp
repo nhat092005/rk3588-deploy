@@ -269,6 +269,7 @@ std::optional<OutputBranch> OutputBranch::create(const AppOptions& options,
     LabelConfig labelConfig;
     labelConfig.classNames = classes.names;
     labelConfig.personClass = classes.person;
+    labelConfig.idOnly = !options.drawDetails;
     std::optional<RgaOverlay> overlay{RgaOverlay::create(overlayConfig, log)};
     std::optional<RgaLabels> labels{RgaLabels::create(overlayConfig, labelConfig, log)};
     if ((images && !imageCopier) || !slot || !overlay || !labels) {

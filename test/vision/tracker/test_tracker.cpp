@@ -2,12 +2,16 @@
 // tools/generate/make_tracker_fixture.py) comes from lap.lapjv, KalmanFilterXYWH and the real
 // BOTSORT (GMC and ReID off) on seeded synthetic scenes. Three layers, each checked on its own: the
 // assignment solver (exact), the Kalman filter (to rounding), the tracker (identifiers, classes and
-// detection indexes exact, boxes within a tolerance). Exit code 0 when everything matches.
+// detection indexes exact, boxes within a tolerance). The identifiers are compared as labels: each
+// Python identifier always goes with the same identifier here, and no two with the same one, as
+// Python also numbers the tracks that are never confirmed. Exit code 0 when everything matches.
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdlib>
+#include <map>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "byte_tracker.h"
@@ -23,6 +27,8 @@ constexpr std::size_t solverColumnsMax{32};
 constexpr double kalmanTolerance{1e-9};
 constexpr float boxTolerance{1e-3F}; // pixels
 constexpr double sampleLimit{0.8};
+constexpr int ghostRounds{5};
+constexpr int lostFrames{5};
 
 bool checkSolver(const Logger& log) {
     LapSolver solver{LapCapacity{solverRowsMax, solverColumnsMax}};
@@ -95,17 +101,35 @@ bool checkKalman(const Logger& log) {
     return true;
 }
 
+// The identifiers of one scenario: Python's to ours, and ours that are taken.
+struct IdentifierMap {
+    std::map<int, int> ours;
+    std::set<int> taken;
+};
+
+// Whether `got` is the track that Python calls `want`: the first time, it pairs the identifiers.
+bool sameIdentifier(IdentifierMap& identifiers, int got, int want) {
+    const auto found{identifiers.ours.find(want)};
+    if (found != identifiers.ours.end()) {
+        return found->second == got;
+    }
+    if (!identifiers.taken.insert(got).second) {
+        return false;
+    }
+    identifiers.ours.emplace(want, got);
+    return true;
+}
+
 bool sameTrack(const TrackedObject& got, const trackerFixture::OutputBox& want) {
-    return got.id == want.id && got.classId == want.classId &&
-           got.detectionIndex == want.detectionIndex && got.score == want.score &&
-           std::fabs(got.left - want.left) <= boxTolerance &&
+    return got.classId == want.classId && got.detectionIndex == want.detectionIndex &&
+           got.score == want.score && std::fabs(got.left - want.left) <= boxTolerance &&
            std::fabs(got.top - want.top) <= boxTolerance &&
            std::fabs(got.right - want.right) <= boxTolerance &&
            std::fabs(got.bottom - want.bottom) <= boxTolerance;
 }
 
 bool checkFrame(std::size_t scenario, std::size_t index, const trackerFixture::Frame& frame,
-                ByteTracker& tracker, const Logger& log) {
+                ByteTracker& tracker, IdentifierMap& identifiers, const Logger& log) {
     std::vector<Detection> detections;
     for (std::size_t k{0}; k < frame.inputCount; ++k) {
         const trackerFixture::InputBox& input{trackerFixture::inputs.at(frame.firstInput + k)};
@@ -120,7 +144,8 @@ bool checkFrame(std::size_t scenario, std::size_t index, const trackerFixture::F
     }
     for (std::size_t k{0}; k < tracks.size(); ++k) {
         const trackerFixture::OutputBox& want{trackerFixture::outputs.at(frame.firstOutput + k)};
-        if (!sameTrack(tracks.at(k), want)) {
+        if (!sameTrack(tracks.at(k), want) ||
+            !sameIdentifier(identifiers, tracks.at(k).id, want.id)) {
             log.error("scenario ", scenario, " frame ", index, " track ", k, ": id ",
                       tracks.at(k).id, " vs ", want.id, ", box ", tracks.at(k).left, " ",
                       tracks.at(k).top, " ", tracks.at(k).right, " ", tracks.at(k).bottom, " vs ",
@@ -138,10 +163,11 @@ bool checkTracker(const Logger& log) {
         if (!tracker) {
             return false;
         }
+        IdentifierMap identifiers;
         for (std::size_t index{0}; index < trackerFixture::scenarioFrames.at(scenario);
              ++index, ++frameIndex) {
             if (!checkFrame(scenario, index, trackerFixture::frames.at(frameIndex), *tracker,
-                            log)) {
+                            identifiers, log)) {
                 return false;
             }
         }
@@ -175,6 +201,46 @@ bool checkLifecycle(const Logger& log) {
     }
     return true;
 }
+
+// Whether the tracks have these identifiers, in this order.
+bool sameIds(const std::vector<TrackedObject>& tracks, const std::vector<int>& ids) {
+    return std::equal(tracks.begin(), tracks.end(), ids.begin(), ids.end(),
+                      [](const TrackedObject& track, int wanted) { return track.id == wanted; });
+}
+
+// A track that is never confirmed takes no identifier, a track found again keeps its own.
+bool checkIdentifiers(const Logger& log) {
+    std::optional<ByteTracker> tracker{ByteTracker::create(ByteTrackerConfig{}, log)};
+    if (!tracker) {
+        return false;
+    }
+    const Detection first{100.0F, 100.0F, 200.0F, 300.0F, 0.9F, 4};
+    const Detection second{500.0F, 100.0F, 600.0F, 300.0F, 0.9F, 4};
+    const Detection ghost{900.0F, 100.0F, 1000.0F, 300.0F, 0.9F, 4};
+    // Every other frame, so each ghost is dropped before it is confirmed.
+    for (int round{0}; round < ghostRounds; ++round) {
+        if (!sameIds(tracker->update({first}), {1}) ||
+            !sameIds(tracker->update({first, ghost}), {1})) {
+            log.error("ghost round ", round, " changed the identifiers");
+            return false;
+        }
+    }
+    (void)tracker->update({first, second});
+    const std::vector<TrackedObject> both{tracker->update({first, second})};
+    if (!sameIds(both, {1, 2})) {
+        log.error("the second person is not number 2");
+        return false;
+    }
+    for (int frame{0}; frame < lostFrames; ++frame) {
+        (void)tracker->update({first});
+    }
+    const std::vector<TrackedObject> found{tracker->update({first, second})};
+    if (!sameIds(found, {1, 2})) {
+        log.error("a track found again changed its identifier");
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 int main() {
@@ -183,13 +249,14 @@ int main() {
     const bool filter{checkKalman(log)};
     const bool tracker{checkTracker(log)};
     const bool lifecycle{checkLifecycle(log)};
-    if (solver && filter && tracker && lifecycle) {
+    const bool identifiers{checkIdentifiers(log)};
+    if (solver && filter && tracker && lifecycle && identifiers) {
         log.info("PASS: ", trackerFixture::solverCases.size(), " solver cases, ",
                  trackerFixture::kalmanSteps.size(), " kalman steps, ",
                  trackerFixture::frames.size(), " frames");
         return EXIT_SUCCESS;
     }
     log.error("FAIL: solver=", solver, " kalman=", filter, " tracker=", tracker,
-              " lifecycle=", lifecycle);
+              " lifecycle=", lifecycle, " identifiers=", identifiers);
     return EXIT_FAILURE;
 }

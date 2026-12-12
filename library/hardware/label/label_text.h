@@ -38,11 +38,13 @@ struct LabelInfo {
     float score{0.0F};
     /** A violator starts with "! ". */
     bool violator{false};
+    /** A tracked object shows `[! ]#id` and nothing else. */
+    bool idOnly{false};
 };
 
 /**
  * @brief Writes the text of a label: `[! ][#id ]name percent%`, for example `! #13 Person 95%` or
- *        `NoHelmet 87%`. The same structure for every box.
+ *        `NoHelmet 87%`. The same structure for every box, or `[! ]#id` alone (LabelInfo::idOnly).
  * @param info The content.
  * @param out Output buffer, at least maxLabelChars + 1 bytes.
  * @param capacity Size of `out`.

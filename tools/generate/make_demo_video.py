@@ -2,10 +2,10 @@
 
 The app runs a demo video through the camera chain unchanged, so the
 video must have the frame size of ``source.camera`` in the config
-(2304x1728, 4:3); the app refuses any other size. Each video is scaled
+(1536x1152, 4:3); the app refuses any other size. Each video is scaled
 to fit that size, keeping its proportions, and centred on grey 114 bars
 (the padding value of model_io.preprocess and of the training
-letterbox). A 1920x1080 video becomes 2304x1296 with bars of 216 rows
+letterbox). A 1920x1080 video becomes 1536x864 with bars of 144 rows
 at the top and the bottom. A video above 30 fps (the camera rate) is
 brought down to 30 fps; a slower one keeps its rate, so no frame is
 repeated. H.264 (libx264, CRF 18, 8-bit 4:2:0), BT.601 matrix and full

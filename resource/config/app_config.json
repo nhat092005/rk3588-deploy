@@ -3,8 +3,8 @@
     "type": "camera",
     "camera": {
       "node": "/dev/video11",
-      "width": 2304,
-      "height": 1728,
+      "width": 1536,
+      "height": 1152,
       "rotation": 180
     },
     "demo": {
@@ -31,9 +31,10 @@
     "min_confidence": 0.25
   },
   "output": {
-    "video_kbps": 20000,
+    "video_kbps": 9000,
     "jpeg_quality": 90,
     "file_format": "h265",
+    "draw_details": false,
     "violation": {
       "enabled": true,
       "output_dir": "/data/violations",

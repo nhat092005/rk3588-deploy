@@ -229,6 +229,10 @@ bool setFileFormat(AppOptions& options, const char* text) {
     return parseFormat(text, options.fileFormat);
 }
 
+bool setDrawDetails(AppOptions& options, const char* text) {
+    return parseSwitch(text, options.drawDetails);
+}
+
 bool setClipPreSeconds(AppOptions& options, const char* text) {
     double value{0.0};
     if (!parseReal(text, 0.0, maxClipPreSeconds, value)) {
@@ -391,7 +395,7 @@ struct Flag {
     std::string_view path;
 };
 
-constexpr std::array<Flag, 40> flags{{
+constexpr std::array<Flag, 41> flags{{
     {"--config", setConfig, "config file, default <app folder>/resource/config/app_config.json",
      JsonKind::String, ""},
     {"--source", setSource, "where the frames come from: camera or demo (videos)", JsonKind::String,
@@ -438,6 +442,10 @@ constexpr std::array<Flag, 40> flags{{
      "how the archive and the demo video are stored: h265 (the encoder's bytes) or mp4 "
      "(fragmented MP4)",
      JsonKind::String, "output.file_format"},
+    {"--draw-details", setDrawDetails,
+     "label every box (true), or only the persons, with their number and the ! of a violator "
+     "(false)",
+     JsonKind::Boolean, "output.draw_details"},
     {"--violation", setViolation, "save the violations as files, true or false", JsonKind::Boolean,
      "output.violation.enabled"},
     {"--violation-output-dir", setViolationOutputDir, "folder of the violation files",

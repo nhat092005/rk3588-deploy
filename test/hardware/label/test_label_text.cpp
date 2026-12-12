@@ -74,7 +74,7 @@ struct TextCase {
     const char* what{nullptr};
 };
 
-constexpr std::array<TextCase, 8> textCases{{
+constexpr std::array<TextCase, 11> textCases{{
     {{"NoHelmet", -1, 0.87F, false}, "NoHelmet 87%", "class and percent"},
     {{"Person", 12, 0.95F, false}, "#12 Person 95%", "tracked object"},
     {{"Person", 13, 0.95F, true}, "! #13 Person 95%", "violator"},
@@ -83,6 +83,9 @@ constexpr std::array<TextCase, 8> textCases{{
     {{"Vest", -1, -0.2F, false}, "Vest 0%", "a score below 0 is cut"},
     {{"Helmet", -1, 0.005F, false}, "Helmet 1%", "the percent is rounded"},
     {{"Person", 7, 0.5F, true}, "! #7 Person 50%", "a short track number"},
+    {{"Person", 13, 0.95F, true, true}, "! #13", "a violator keeps its mark"},
+    {{"Person", 12, 0.95F, false, true}, "#12", "the identifier alone"},
+    {{"Vest", -1, 0.9F, false, true}, "Vest 90%", "no identifier to show alone"},
 }};
 
 void checkSizeAndText(Check& check) {
