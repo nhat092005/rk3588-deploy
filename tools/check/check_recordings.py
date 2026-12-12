@@ -1,11 +1,11 @@
 """Check the segments that the continuous recording wrote.
 
-Decodes every .h265 and .mp4 file under a recordings folder and prints its number
-of frames and size. A segment passes when it decodes with the same size
-every time and its length is within 20 percent of the expected number of
-frames (30 frames per second times the segment length). The last segment
-of a run may be shorter. Exit code 0 when every segment but the last
-passes.
+Decodes every .h265 and .mp4 file under a recordings folder and prints
+its number of frames and size. A segment passes when it decodes with
+the same size every time and its length is within 20 percent of the
+expected number of frames (30 frames per second times the segment
+length). The last segment of a run may be shorter. Exit code 0 when
+every segment but the last passes.
 Usage: check_recordings.py <folder> --segment-seconds N [--fps 30]
 """
 

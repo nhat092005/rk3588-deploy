@@ -1,10 +1,11 @@
 """Check the files that probe_output or the application wrote.
 
-Reads one violation directory (original.jpg, marked.jpg, event.json and
-clip.json, which names the video: <root>/clips/<day>/<time>.mp4). Both JPEGs
-have the size in event.json, the marked one differs from the original, the
-clip decodes with the same size and lasts until the violation, and the number
-of frames is printed. Exit code 0 when every check passes.
+Reads one violation directory (original.jpg, marked.jpg, event.json
+and clip.json, which names the video: <root>/clips/<day>/<time>.mp4).
+Both JPEGs have the size in event.json, the marked one differs from
+the original, the clip decodes with the same size and lasts until the
+violation, and the number of frames is printed. Exit code 0 when
+every check passes.
 Usage: check_output.py <violation directory> [--min-frames N]
 """
 
@@ -27,7 +28,7 @@ def read_jpeg(path: Path) -> np.ndarray | None:
 
 
 def find_clip(folder: Path) -> tuple[Path, float]:
-    """Return the clip of the directory and the second of the violation."""
+    """Return the clip of the directory and the violation second."""
     link = folder / "clip.json"
     if not link.exists():
         return link, 0.0
@@ -36,8 +37,10 @@ def find_clip(folder: Path) -> tuple[Path, float]:
 
 
 def count_clip(path: Path) -> tuple[int, tuple[int, int] | None, float]:
-    """Return the number of decodable frames, the (width, height), and the
-    time of the last frame in seconds."""
+    """Return the decodable frames, (width, height) and last frame time.
+
+    The time of the last frame is in seconds.
+    """
     capture = cv2.VideoCapture(str(path))
     count = 0
     size = None
