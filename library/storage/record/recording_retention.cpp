@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <system_error>
 #include <utility>
@@ -160,7 +161,8 @@ void RecordingRetention::rescan() {
             std::error_code sizing;
             const std::uintmax_t bytes{item.file_size(sizing)};
             if (time && !sizing) {
-                insert(Entry{item.path().string(), *time, bytes});
+                const std::string path{item.path().string()};
+                insert(Entry{path, *time, bytes, unknownTimes.count(path) == 0});
             }
         }
         if (dayError) {
@@ -175,7 +177,7 @@ void RecordingRetention::rescan() {
     log.info("recording retention: ", entries.size(), " segments, ", total, " bytes in ", root);
 }
 
-void RecordingRetention::add(const std::string& path) {
+void RecordingRetention::add(const std::string& path, bool timeKnown) {
     const fs::path file{path};
     const std::string name{file.filename().string()};
     const std::string day{file.parent_path().filename().string()};
@@ -186,24 +188,41 @@ void RecordingRetention::add(const std::string& path) {
         log.warn("recording retention: not a segment: ", path);
         return;
     }
-    insert(Entry{path, *time, bytes});
+    if (!timeKnown) {
+        unknownTimes.insert(path);
+    }
+    insert(Entry{path, *time, bytes, timeKnown});
 }
 
-// Removes the oldest segment and its day directory when that is empty. The entry leaves the index
-// even when the removal fails, so that enforce() always ends.
-void RecordingRetention::removeOldest() {
-    const Entry oldest{std::move(entries.front())};
-    entries.erase(entries.begin());
-    total -= std::min(total, oldest.bytes);
+// Removes a segment and its day directory when that is empty. The entry leaves the index even when
+// the removal fails, so that enforce() always ends.
+void RecordingRetention::remove(std::size_t index) {
+    const auto place{entries.begin() + static_cast<std::ptrdiff_t>(index)};
+    const Entry entry{std::move(*place)};
+    entries.erase(place);
+    unknownTimes.erase(entry.path);
+    total -= std::min(total, entry.bytes);
     std::error_code error;
-    if (!fs::remove(fs::path{oldest.path}, error) || error) {
-        log.error("recording retention: removing ", oldest.path, " failed: ", error.message());
+    if (!fs::remove(fs::path{entry.path}, error) || error) {
+        log.error("recording retention: removing ", entry.path, " failed: ", error.message());
         return;
     }
     ++removed;
-    log.info("recording retention: removed ", oldest.path, " (", oldest.bytes, " bytes)");
+    log.info("recording retention: removed ", entry.path, " (", entry.bytes, " bytes)");
     std::error_code ignored;
-    fs::remove(fs::path{oldest.path}.parent_path(), ignored);
+    fs::remove(fs::path{entry.path}.parent_path(), ignored);
+}
+
+// The age limit. A segment whose time is not known stays.
+void RecordingRetention::removeOlderThan(std::time_t cutoff) {
+    std::size_t index{0};
+    while (index < entries.size() && entries[index].time < cutoff) {
+        if (entries[index].timeKnown) {
+            remove(index);
+        } else {
+            ++index;
+        }
+    }
 }
 
 // The free-space floor: removes the oldest while the volume has less free than the floor. When the
@@ -215,7 +234,7 @@ bool RecordingRetention::trimToFloor() {
     }
     std::optional<std::uint64_t> free{volumeFreeBytes(root)};
     while (free && *free < minFreeBytes && !entries.empty()) {
-        removeOldest();
+        remove(0);
         free = volumeFreeBytes(root);
     }
     if (!free) {
@@ -226,13 +245,12 @@ bool RecordingRetention::trimToFloor() {
     return *free >= minFreeBytes;
 }
 
-bool RecordingRetention::enforce(std::time_t now) {
-    const std::time_t cutoff{now - (static_cast<std::time_t>(keepDays) * secondsPerDay)};
-    while (!entries.empty() && entries.front().time < cutoff) {
-        removeOldest();
+bool RecordingRetention::enforce(std::optional<std::time_t> now) {
+    if (now) {
+        removeOlderThan(*now - (static_cast<std::time_t>(keepDays) * secondsPerDay));
     }
     while (!entries.empty() && total > maxBytes) {
-        removeOldest();
+        remove(0);
     }
     return trimToFloor();
 }

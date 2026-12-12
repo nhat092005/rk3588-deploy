@@ -227,6 +227,33 @@ void checkAdd(Check& check, const fs::path& root, const Logger& log) {
                  "the oldest segment was removed");
 }
 
+// A clock that is not synchronized: no age limit at all, and a segment named with such a clock
+// never goes for its age, also after a rescan. The size limit still applies.
+void checkUnknownClock(Check& check, const fs::path& root, const Logger& log) {
+    const fs::path old{makeFile(root, "2026-11-01", "100000.h265", segmentBytes)};
+    const std::string text{root.string()};
+    std::optional<RecordingRetention> retention{
+        RecordingRetention::create(configFor(text, limitOfTwoAndHalf, sevenDays, 0), log)};
+    if (!retention) {
+        check.expect(false, "created for the clock check");
+        return;
+    }
+    check.expect(retention->enforce(std::nullopt) && fs::exists(old),
+                 "no age limit while the clock is not synchronized");
+    const fs::path unsure{makeFile(root, "2026-11-02", "100000.h265", segmentBytes)};
+    retention->add(unsure.string(), false);
+    retention->rescan();
+    check.expect(retention->enforce(nowTime()) && !fs::exists(old) && fs::exists(unsure),
+                 "a segment named with that clock keeps its place, after a rescan too");
+    const fs::path second{makeFile(root, "2026-11-17", "100000.h265", segmentBytes)};
+    const fs::path third{makeFile(root, "2026-11-18", "090000.h265", segmentBytes)};
+    retention->add(second.string());
+    retention->add(third.string());
+    check.expect(retention->enforce(std::nullopt) && !fs::exists(unsure) && fs::exists(second) &&
+                     fs::exists(third),
+                 "the size limit still removes the oldest");
+}
+
 void checkFreeSpace(Check& check, const fs::path& root, const Logger& log) {
     const fs::path first{makeFile(root, "2026-11-16", "100000.h265", segmentBytes)};
     const fs::path second{makeFile(root, "2026-11-17", "100000.h265", segmentBytes)};
@@ -298,6 +325,7 @@ int main() {
     withRoot(check, log, checkAge);
     withRoot(check, log, checkBytes);
     withRoot(check, log, checkAdd);
+    withRoot(check, log, checkUnknownClock);
     withRoot(check, log, checkFreeSpace);
     withRoot(check, log, checkLeftovers);
     withRoot(check, log, checkConfig);
