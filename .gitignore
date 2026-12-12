@@ -7,15 +7,10 @@ compile_commands.json
 # Python
 __pycache__/
 
-# RKNN
-resource/rknn/
-
-# Demo videos
-resource/demo/
+# Resource
+resource/*
+!resource/config/
 
 # Measurements
 measurements/*
 !measurements/README.md
-
-# Source videos of the demo (make_demo_video.py input)
-resource/original/
