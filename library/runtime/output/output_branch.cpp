@@ -343,6 +343,9 @@ bool OutputBranch::encode(const FrameData& data, double seconds, BranchTimes& ti
         return false;
     }
     if (!branch.encodeVideo(seconds, times)) {
+        if (evidenceSlot != nullptr) {
+            evidenceSlot->busy.store(false, std::memory_order_release);
+        }
         return false;
     }
     if (evidenceSlot != nullptr) {
