@@ -21,12 +21,12 @@ constexpr int widthAlignment{16};
 // One slot of the atlas: as high as the longest label (maxLabelChars) and as wide, rounded up to
 // the RGA width alignment.
 int slotWidth() noexcept {
-    const int width{labelSize(maxLabelChars).width};
+    const int width{labelSize(maxLabelChars, labelScale).width};
     return ((width + widthAlignment - 1) / widthAlignment) * widthAlignment;
 }
 
 int slotHeight() noexcept {
-    return labelSize(maxLabelChars).height;
+    return labelSize(maxLabelChars, labelScale).height;
 }
 
 std::size_t slotStride() noexcept {
@@ -97,14 +97,15 @@ void RgaLabels::renderOne(const OverlayBox& box) noexcept {
         formatLabel(LabelInfo{nameOf(box), box.trackId, box.score, box.violator, labels.idOnly},
                     text.data(), text.size())};
     const BoxStyle& style{styleOf(box)};
-    const LabelSize size{labelSize(length)};
+    const int scale{labelScaleFor(length, box.box.right - box.box.left, box.violator)};
+    const LabelSize size{labelSize(length, scale)};
     const bool below{box.violator || box.classId == labels.personClass};
     const std::size_t slot{placed.size()};
     std::uint8_t* pixels{
         static_cast<std::uint8_t*>(atlas[slot / sheetLabels].buffer.data()) +
         ((slot % sheetLabels) * static_cast<std::size_t>(slotHeight()) * slotStride())};
     renderLabel(std::string_view{text.data(), length},
-                LabelColors{style.color, textColorFor(style.color)}, pixels, slotStride());
+                LabelColors{style.color, textColorFor(style.color)}, scale, pixels, slotStride());
     placed.push_back(Placed{slot, size, placeLabel(box.box, below, size, overlay.size)});
 }
 

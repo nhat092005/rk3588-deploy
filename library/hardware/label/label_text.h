@@ -8,8 +8,13 @@
 #include "pixel_box.h"
 #include "image_size.h"
 
-/** @brief The 8x16 font is drawn this many times larger, so a character is 24 x 48 pixels. */
+/** @brief The 8x16 font is drawn at most this many times larger (a character of 24 x 48 pixels).
+ *         A narrow box gets a smaller scale, see labelScaleFor(). */
 constexpr int labelScale{3};
+/** @brief Smallest scale of a label. */
+constexpr int minLabelScale{1};
+/** @brief Smallest scale of the label of a violator, which has to stay readable. */
+constexpr int minViolatorLabelScale{2};
 /** @brief Pixels between the text and the edge of the label. */
 constexpr int labelPadding{6};
 /** @brief Most characters of a label. A longer text is cut. */
@@ -25,8 +30,19 @@ struct LabelSize {
     int height{0};
 };
 
-/** @brief Size of the label of a text of `chars` characters (at most maxLabelChars). */
-LabelSize labelSize(std::size_t chars) noexcept;
+/** @brief Size of the label of a text of `chars` characters (at most maxLabelChars) at a
+ *         scale. */
+LabelSize labelSize(std::size_t chars, int scale) noexcept;
+
+/**
+ * @brief The scale of the label of a box: the largest one up to labelScale at which the label is
+ *        not wider than the box, never below minLabelScale, or minViolatorLabelScale for a
+ *        violator. At that smallest scale the label may be wider than the box.
+ * @param chars Characters of the label.
+ * @param boxWidth Width of the box in pixels of the image.
+ * @param violator The box is a violator.
+ */
+int labelScaleFor(std::size_t chars, float boxWidth, bool violator) noexcept;
 
 /** @brief What a label says. */
 struct LabelInfo {
@@ -68,10 +84,11 @@ std::uint32_t textColorFor(std::uint32_t background) noexcept;
  * @param text The characters. Only ASCII 32 to 126 have a glyph, anything else shows as '?'. At
  *        most maxLabelChars are drawn.
  * @param colors Background and text colour.
- * @param pixels Top-left of the bitmap. It must hold labelSize(text length) pixels.
+ * @param scale The font scale, from minLabelScale to labelScale.
+ * @param pixels Top-left of the bitmap. It must hold labelSize(text length, scale) pixels.
  * @param strideBytes Bytes from a row to the next, at least the width x labelPixelBytes.
  */
-void renderLabel(std::string_view text, const LabelColors& colors, std::uint8_t* pixels,
+void renderLabel(std::string_view text, const LabelColors& colors, int scale, std::uint8_t* pixels,
                  std::size_t strideBytes) noexcept;
 
 /** @brief The top-left corner of a label in the image. */

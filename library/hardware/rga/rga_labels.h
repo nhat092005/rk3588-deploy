@@ -36,9 +36,9 @@ struct LabelConfig {
  *
  * The text, the colours and the places come from label_text.h: `[! ][#id ]name percent%` (or
  * `[! ]#id`) on the colour of the box, a violator and a Person under the box, the other boxes
- * above it. The colours are the styles of the OverlayConfig. Violator labels are drawn last. The
- * atlas is allocated from the lowHeap by create() (about 10 MB for 64 labels), so draw() allocates
- * nothing.
+ * above it. The font scale follows the width of the box (labelScaleFor()). The colours are the
+ * styles of the OverlayConfig. Violator labels are drawn last. The atlas is allocated from the
+ * lowHeap by create() (about 10 MB for 64 labels), so draw() allocates nothing.
  */
 class RgaLabels {
 public:
