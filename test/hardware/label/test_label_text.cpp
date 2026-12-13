@@ -56,16 +56,38 @@ std::string textOf(const LabelInfo& info) {
 
 struct SizeCase {
     std::size_t chars;
+    int scale;
     int width;
     int height;
 };
 
-// width = chars x 8 x 3 + 12, height = 16 x 3 + 12, at most 24 characters.
-constexpr std::array<SizeCase, 4> sizeCases{{
-    {0, 12, 60},
-    {12, 300, 60},
-    {maxLabelChars, 588, 60},
-    {maxLabelChars + 10, 588, 60},
+// width = chars x 8 x scale + 12, height = 16 x scale + 12, at most 24 characters.
+constexpr std::array<SizeCase, 6> sizeCases{{
+    {0, labelScale, 12, 60},
+    {12, labelScale, 300, 60},
+    {maxLabelChars, labelScale, 588, 60},
+    {maxLabelChars + 10, labelScale, 588, 60},
+    {5, 2, 92, 44},
+    {3, 1, 36, 28},
+}};
+
+struct ScaleCase {
+    std::size_t chars{0};
+    float boxWidth{0.0F};
+    bool violator{false};
+    int expected{0};
+    const char* what{nullptr};
+};
+
+// "#13" is 3 characters (84, 60, 36 wide at scale 3, 2, 1), "! #13" is 5 (132, 92, 52).
+constexpr std::array<ScaleCase, 7> scaleCases{{
+    {3, 200.0F, false, 3, "a wide box"},
+    {3, 84.0F, false, 3, "a box as wide as the label"},
+    {3, 83.0F, false, 2, "a box a pixel narrower"},
+    {3, 50.0F, false, 1, "a narrow box"},
+    {3, 10.0F, false, 1, "never below the smallest scale"},
+    {5, 100.0F, true, 2, "a violator in a medium box"},
+    {5, 40.0F, true, 2, "a violator stays readable"},
 }};
 
 struct TextCase {
@@ -90,9 +112,13 @@ constexpr std::array<TextCase, 11> textCases{{
 
 void checkSizeAndText(Check& check) {
     for (const SizeCase& item : sizeCases) {
-        const LabelSize size{labelSize(item.chars)};
+        const LabelSize size{labelSize(item.chars, item.scale)};
         check.expect(size.width == item.width && size.height == item.height,
                      "the size of a label of this many characters");
+    }
+    for (const ScaleCase& item : scaleCases) {
+        check.expect(labelScaleFor(item.chars, item.boxWidth, item.violator) == item.expected,
+                     item.what);
     }
     for (const TextCase& item : textCases) {
         check.expect(textOf(item.info) == item.expected, item.what);
@@ -133,12 +159,14 @@ struct Bitmap {
     std::vector<std::uint8_t> bytes;
 };
 
-Bitmap render(std::string_view text, const LabelColors& colors, std::size_t extraStride = 0) {
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters): a stride and a scale, both with defaults.
+Bitmap render(std::string_view text, const LabelColors& colors, std::size_t extraStride = 0,
+              int scale = labelScale) {
     Bitmap bitmap;
-    bitmap.size = labelSize(text.size());
+    bitmap.size = labelSize(text.size(), scale);
     bitmap.stride = (static_cast<std::size_t>(bitmap.size.width) * labelPixelBytes) + extraStride;
     bitmap.bytes.assign(bitmap.stride * static_cast<std::size_t>(bitmap.size.height), sentinel);
-    renderLabel(text, colors, bitmap.bytes.data(), bitmap.stride);
+    renderLabel(text, colors, scale, bitmap.bytes.data(), bitmap.stride);
     return bitmap;
 }
 
@@ -165,8 +193,8 @@ int foregroundPixels(const Bitmap& bitmap, std::uint32_t background) {
 void checkRender(Check& check) {
     const LabelColors colors{redBackground, whiteColor};
     const Bitmap letter{render("A", colors)};
-    check.expect(letter.size.width == labelSize(1).width &&
-                     letter.size.height == labelSize(1).height,
+    check.expect(letter.size.width == labelSize(1, labelScale).width &&
+                     letter.size.height == labelSize(1, labelScale).height,
                  "the bitmap has the label size");
     const std::uint8_t* corner{pixelAt(letter, 0, 0)};
     check.expect(corner[0] == fullByte && corner[1] == zeroByte && corner[2] == zeroByte &&
@@ -174,6 +202,11 @@ void checkRender(Check& check) {
                  "the background is R, G, B, A");
     check.expect(foregroundPixels(letter, redBackground) == setBits('A') * labelScale * labelScale,
                  "a character has its glyph bits scaled 3 x 3");
+    for (int scale{minLabelScale}; scale < labelScale; ++scale) {
+        check.expect(foregroundPixels(render("A", colors, 0, scale), redBackground) ==
+                         setBits('A') * scale * scale,
+                     "a smaller scale draws smaller blocks");
+    }
     check.expect(foregroundPixels(render("   ", colors), redBackground) == 0,
                  "spaces have no pixels");
     // The first set bit of the glyph is drawn as a 3 x 3 block of the text colour.
@@ -233,7 +266,7 @@ constexpr std::array<PlaceCase, 7> placeCases{{
 }};
 
 void checkPlacement(Check& check) {
-    const LabelSize size{labelSize(12)};
+    const LabelSize size{labelSize(12, labelScale)};
     const ImageSize image{imageWidth, imageHeight};
     for (const PlaceCase& item : placeCases) {
         const LabelPosition got{placeLabel(item.box, item.below, size, image)};

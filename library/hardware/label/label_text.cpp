@@ -63,10 +63,21 @@ int alignedDown(int value) noexcept {
 }
 } // namespace
 
-LabelSize labelSize(std::size_t chars) noexcept {
+// Every call passes a character count and a scale constant, so a swap is easy to see.
+// NOLINTNEXTLINE(bugprone-easily-swappable-parameters)
+LabelSize labelSize(std::size_t chars, int scale) noexcept {
     const int count{static_cast<int>(std::min(chars, maxLabelChars))};
-    return LabelSize{(count * glyphWidth * labelScale) + (2 * labelPadding),
-                     (glyphHeight * labelScale) + (2 * labelPadding)};
+    return LabelSize{(count * glyphWidth * scale) + (2 * labelPadding),
+                     (glyphHeight * scale) + (2 * labelPadding)};
+}
+
+int labelScaleFor(std::size_t chars, float boxWidth, bool violator) noexcept {
+    const int smallest{violator ? minViolatorLabelScale : minLabelScale};
+    int scale{labelScale};
+    while (scale > smallest && static_cast<float>(labelSize(chars, scale).width) > boxWidth) {
+        --scale;
+    }
+    return scale;
 }
 
 std::size_t formatLabel(const LabelInfo& info, char* out, std::size_t capacity) noexcept {
@@ -102,10 +113,10 @@ std::uint32_t textColorFor(std::uint32_t background) noexcept {
     return luma > lightLuma ? blackBgr : whiteBgr;
 }
 
-void renderLabel(std::string_view text, const LabelColors& colors, std::uint8_t* pixels,
+void renderLabel(std::string_view text, const LabelColors& colors, int scale, std::uint8_t* pixels,
                  std::size_t strideBytes) noexcept {
     const std::size_t chars{std::min(text.size(), maxLabelChars)};
-    const LabelSize size{labelSize(chars)};
+    const LabelSize size{labelSize(chars, scale)};
     const Rgb background{unpack(colors.background)};
     const Rgb foreground{unpack(colors.text)};
     for (int row{0}; row < size.height; ++row) {
@@ -116,19 +127,19 @@ void renderLabel(std::string_view text, const LabelColors& colors, std::uint8_t*
     }
     for (std::size_t index{0}; index < chars; ++index) {
         const std::uint8_t* glyph{glyphOf(text[index])};
-        const int originX{labelPadding + (static_cast<int>(index) * glyphWidth * labelScale)};
+        const int originX{labelPadding + (static_cast<int>(index) * glyphWidth * scale)};
         for (int glyphRow{0}; glyphRow < glyphHeight; ++glyphRow) {
             for (int bit{0}; bit < glyphWidth; ++bit) {
                 const unsigned mask{1U << static_cast<unsigned>(glyphWidth - 1 - bit)};
                 if ((glyph[glyphRow] & mask) == 0) {
                     continue;
                 }
-                for (int dy{0}; dy < labelScale; ++dy) {
-                    std::uint8_t* line{pixels + (static_cast<std::size_t>(
-                                                     labelPadding + (glyphRow * labelScale) + dy) *
-                                                 strideBytes)};
-                    for (int dx{0}; dx < labelScale; ++dx) {
-                        putPixel(line, originX + (bit * labelScale) + dx, foreground);
+                for (int dy{0}; dy < scale; ++dy) {
+                    std::uint8_t* line{
+                        pixels + (static_cast<std::size_t>(labelPadding + (glyphRow * scale) + dy) *
+                                  strideBytes)};
+                    for (int dx{0}; dx < scale; ++dx) {
+                        putPixel(line, originX + (bit * scale) + dx, foreground);
                     }
                 }
             }

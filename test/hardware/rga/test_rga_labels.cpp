@@ -199,10 +199,16 @@ PixelBox cell(const Cell& position) {
                     top + static_cast<float>(boxHeight)};
 }
 
+// The size of the label of a box: the scale follows the width of the box.
+LabelSize sizeOf(const OverlayBox& box, std::size_t textLength) {
+    return labelSize(textLength,
+                     labelScaleFor(textLength, box.box.right - box.box.left, box.violator));
+}
+
 // Where the label of a box goes, with the text of this scene's rules.
 LabelPosition positionOf(const OverlayBox& box, std::size_t textLength) {
     const bool below{box.violator || box.classId == personClass};
-    return placeLabel(box.box, below, labelSize(textLength), ImageSize{imageWidth, imageHeight});
+    return placeLabel(box.box, below, sizeOf(box, textLength), ImageSize{imageWidth, imageHeight});
 }
 
 // The paint of the label background of a box, just inside its top-left corner.
@@ -214,7 +220,7 @@ Paint labelBackground(const DmaBuf& image, const OverlayBox& box, std::size_t te
 // Pixels of one paint inside the label rectangle.
 int countInLabel(const DmaBuf& image, const OverlayBox& box, std::size_t textLength, Paint paint) {
     const LabelPosition position{positionOf(box, textLength)};
-    const LabelSize size{labelSize(textLength)};
+    const LabelSize size{sizeOf(box, textLength)};
     int count{0};
     for (int row{position.y}; row < position.y + size.height; ++row) {
         for (int column{position.x}; column < position.x + size.width; ++column) {
@@ -271,7 +277,8 @@ void checkColours(Check& check, const Logger& log) {
     check.expect(positionOf(boxes.at(2), lengths.at(2)).y >=
                      static_cast<int>(boxes.at(2).box.bottom),
                  "the Person label is under its box");
-    check.expect(positionOf(boxes.at(0), lengths.at(0)).y + labelSize(lengths.at(0)).height <=
+    check.expect(positionOf(boxes.at(0), lengths.at(0)).y +
+                         sizeOf(boxes.at(0), lengths.at(0)).height <=
                      static_cast<int>(boxes.at(0).box.top),
                  "the NoHelmet label is above its box");
 }
@@ -384,7 +391,7 @@ void checkIdOnly(Check& check, const Logger& log) {
         {{person, idLength}, {violator, markedLength}}};
     for (const auto& [box, length] : labelled) {
         const LabelPosition position{positionOf(box, length)};
-        check.expect(classify(scene.image, position.x + labelSize(length).width + insideMargin,
+        check.expect(classify(scene.image, position.x + sizeOf(box, length).width + insideMargin,
                               position.y + insideMargin) == Paint::Background,
                      "the label is no longer than its identifier");
     }
