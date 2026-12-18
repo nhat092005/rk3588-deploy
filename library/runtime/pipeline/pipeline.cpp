@@ -315,7 +315,8 @@ std::unique_ptr<FrameSource> openSource(const AppOptions& options, std::string& 
     }
     const std::string node{options.cameraNode};
     std::optional<Camera> camera{
-        Camera::open(CameraConfig{node.c_str(), options.width, options.height, defaultHeap,
+        // The preprocess runs on the RGA2, which maps only memory below 4 GB (see lowHeap).
+        Camera::open(CameraConfig{node.c_str(), options.width, options.height, lowHeap,
                                   pipelineCameraBuffers},
                      log)};
     if (!camera) {
@@ -352,8 +353,8 @@ std::optional<Capture> makeCapture(const AppOptions& options, NpuInfer& npu, con
     std::vector<Input> inputs;
     inputs.reserve(inputCount);
     for (std::size_t index{0}; index < inputCount; ++index) {
-        // The RGA2 maps only memory below 4 GB: a buffer of the "system" heap may have a page
-        // above it (see lowHeap), and the kernel may give the conversion to the RGA2.
+        // The preprocess runs on the RGA2, which maps only memory below 4 GB: a buffer of the
+        // "system" heap may have a page above it (see lowHeap).
         std::optional<DmaBuf> buffer{
             DmaBuf::allocate(DmaBufConfig{lowHeap, npu.inputBytes()}, log)};
         if (!buffer) {

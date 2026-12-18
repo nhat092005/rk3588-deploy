@@ -1,8 +1,8 @@
 // RgaPreprocess on the board: colour order, rotation direction, geometry, the two ranges, the
 // BT.601 and BT.709 matrices, a source buffer taller than its image and the refused setups. The
 // source is a synthetic 1024x768 NV12 image, left half red and right half blue, so the expected RGB
-// output is known; the model input is half its size. Needs /dev/dma_heap/system and the RGA. Exit
-// code 0 when every check passes.
+// output is known; the model input is half its size. Needs /dev/dma_heap/reserved (lowHeap: the
+// preprocess runs on the RGA2) and the RGA. Exit code 0 when every check passes.
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -199,7 +199,7 @@ constexpr Yuv blue709{32, 240, 118};
 bool checkMatrix(ColorMatrix matrix, int rows, const char* name, const Logger& log) {
     const bool bt709{matrix == ColorMatrix::Bt709};
     std::optional<DmaBuf> source{DmaBuf::allocate(
-        DmaBufConfig{defaultHeap, static_cast<std::size_t>(frameWidth) * rows * 3 / 2}, log)};
+        DmaBufConfig{lowHeap, static_cast<std::size_t>(frameWidth) * rows * 3 / 2}, log)};
     if (!source || !paintHalves(*source, rows, bt709 ? red709 : Yuv{redLuma, redU, redV},
                                 bt709 ? blue709 : Yuv{blueLuma, blueU, blueV})) {
         return false;
@@ -252,8 +252,7 @@ bool checkRefusals(const Logger& log) {
 int main() {
     const Logger log{"TEST_RGA", LogLevel::Debug};
     std::optional<DmaBuf> source{DmaBuf::allocate(
-        DmaBufConfig{defaultHeap, static_cast<std::size_t>(frameWidth) * frameHeight * 3 / 2},
-        log)};
+        DmaBufConfig{lowHeap, static_cast<std::size_t>(frameWidth) * frameHeight * 3 / 2}, log)};
     if (!source ||
         !paintHalves(*source, frameHeight, Yuv{redLuma, redU, redV}, Yuv{blueLuma, blueU, blueV})) {
         log.error("FAIL");
