@@ -324,7 +324,9 @@ bool FileSource::State::configure(MppFrame frame) {
     }
     buffers.reserve(fileSourceBuffers);
     for (std::size_t index{0}; index < fileSourceBuffers; ++index) {
-        std::optional<DmaBuf> buffer{DmaBuf::allocate(DmaBufConfig{defaultHeap, bufferBytes}, log)};
+        // The preprocess reads these pictures on the RGA2, which maps only memory below 4 GB (see
+        // lowHeap).
+        std::optional<DmaBuf> buffer{DmaBuf::allocate(DmaBufConfig{lowHeap, bufferBytes}, log)};
         if (!buffer) {
             return false;
         }

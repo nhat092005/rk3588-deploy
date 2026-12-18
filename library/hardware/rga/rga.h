@@ -73,9 +73,12 @@ struct PreprocessConfig {
  *
  * The rotated frame must have the proportions of the model input exactly, so the image fills the
  * input with no padding and a box of the model maps back by one scale (frame width / model
- * width). The conversion to RGB is done at the model size because only imcvtcolor honours the
- * range and the matrix (improcess always decodes YUV as BT.601 limited, measured on the board),
- * and at 768x576 it is cheaper than at the frame size (4.15 against 5.54 ms at 2304x1728).
+ * width). The conversion to RGB is done at the model size because the range and the matrix are
+ * honoured only when the colour space is set on the two buffers (without it the RGA decodes YUV as
+ * BT.601 limited, measured on the board), and at 768x576 it is cheaper than at the frame size
+ * (4.15 against 5.54 ms at 2304x1728).
+ * Both calls run on the RGA2 (stage 1 of the accelerator bench: the RGA3 shifted the crop and
+ * lost mAP), which maps only memory below 4 GB: the source and the target come from lowHeap.
  * Move-only: the small NV12 image is a buffer of its own, which the object owns.
  */
 class RgaPreprocess {

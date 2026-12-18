@@ -79,7 +79,7 @@ int sourceRows(int verticalStride, int height) noexcept {
 } // namespace
 
 namespace {
-// The imcvtcolor mode of a source: only imcvtcolor honours it.
+// The colour space mode of a source for the RGA conversion.
 int yuvMode(bool fullRange, ColorMatrix matrix) noexcept {
     if (fullRange) {
         return IM_YUV_TO_RGB_BT601_FULL;
@@ -126,8 +126,8 @@ std::optional<RgaPreprocess> RgaPreprocess::create(const PreprocessConfig& confi
     const std::size_t bytes{static_cast<std::size_t>(nv12Stride(target.width)) *
                             static_cast<std::size_t>(target.height) * nv12Numerator /
                             nv12Denominator};
-    // The RGA2 maps only memory below 4 GB (see lowHeap): the small image is on that heap so that
-    // either core can do both calls.
+    // Both calls run on the RGA2, which maps only memory below 4 GB (see lowHeap): the small image
+    // is on that heap, like the source frame and the target.
     std::optional<DmaBuf> small{DmaBuf::allocate(DmaBufConfig{lowHeap, bytes}, log)};
     if (!small) {
         return std::nullopt;
@@ -146,25 +146,35 @@ bool RgaPreprocess::run(const RgaImage& source, const RgaImage& target) const no
     const rga_buffer_t input{wrapbuffer_handle(
         source.handle(), size.width, size.height, RK_FORMAT_YCbCr_420_SP, settings.sourceStride,
         sourceRows(settings.sourceVerticalStride, size.height))};
-    const rga_buffer_t scaled{wrapbuffer_handle(smallImage.handle(), model.width, model.height,
-                                                RK_FORMAT_YCbCr_420_SP, nv12Stride(model.width),
-                                                model.height)};
-    const rga_buffer_t output{
+    rga_buffer_t scaled{wrapbuffer_handle(smallImage.handle(), model.width, model.height,
+                                          RK_FORMAT_YCbCr_420_SP, nv12Stride(model.width),
+                                          model.height)};
+    rga_buffer_t output{
         wrapbuffer_handle(target.handle(), model.width, model.height, RK_FORMAT_RGB_888)};
     const rga_buffer_t noPattern{};
     const im_rect sourceRect{0, 0, size.width, size.height};
     const im_rect targetRect{0, 0, model.width, model.height};
     const im_rect noRect{};
-    IM_STATUS status{improcess(input, scaled, noPattern, sourceRect, targetRect, noRect,
-                               rotationFlag(settings.rotation) | IM_SYNC)};
+    // Both calls run on the RGA2 (stage 1 of the accelerator bench: the RGA3 shifted the crop and
+    // lost mAP on 4K frames). The RGA2 maps only memory below 4 GB: every buffer here is on
+    // lowHeap.
+    im_opt_t rga2Only{};
+    rga2Only.core = IM_SCHEDULER_RGA2_CORE0;
+    IM_STATUS status{improcess(input, scaled, noPattern, sourceRect, targetRect, noRect, noFence,
+                               nullptr, &rga2Only, rotationFlag(settings.rotation) | IM_SYNC)};
     if (status != IM_STATUS_SUCCESS) {
         log.error("improcess: ", imStrError_t(status));
         return false;
     }
-    status = imcvtcolor(scaled, output, RK_FORMAT_YCbCr_420_SP, RK_FORMAT_RGB_888,
-                        yuvMode(settings.fullRange, settings.matrix), 1);
+    // imcvtcolor takes no core: the same conversion is an improcess with the colour space set on
+    // the two buffers.
+    const int mode{yuvMode(settings.fullRange, settings.matrix)};
+    scaled.color_space_mode = mode;
+    output.color_space_mode = mode;
+    status = improcess(scaled, output, noPattern, targetRect, targetRect, noRect, noFence, nullptr,
+                       &rga2Only, IM_SYNC);
     if (status != IM_STATUS_SUCCESS) {
-        log.error("imcvtcolor: ", imStrError_t(status));
+        log.error("colour conversion: ", imStrError_t(status));
         return false;
     }
     return true;
